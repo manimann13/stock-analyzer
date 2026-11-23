@@ -1,0 +1,16 @@
+{
+  "name": "stock-analyzer",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Installable iPhone + desktop web app for multi-timeframe stock pattern detection, backtesting and portfolio tracking",
+  "scripts": {
+    "start": "node dev-server.mjs",
+    "test": "node test/smoke.mjs",
+    "screenshots": "node scripts/screenshots.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT"
+}

@@ -1,0 +1,10 @@
+# dependencies / build
+node_modules/
+
+# deploy + local tooling (machine-specific, not part of the app)
+.vercel/
+.claude/
+.env*
+*.log
+.DS_Store
+.vercel

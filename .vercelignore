@@ -1,0 +1,7 @@
+.claude
+docs
+scripts
+test
+README.md
+.env*
+.vercel
