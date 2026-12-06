@@ -3,27 +3,28 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Stock Analyzer</title>
-  <meta name="description" content="Watchlists, multi-timeframe charts, pattern detection, backtests and portfolio tracking." />
+  <title>MarketPilot AI</title>
+  <meta name="description" content="Evidence-based stock research: multi-timeframe charts, price action, options, analyst data, scanner, backtests and paper trading." />
   <meta name="theme-color" content="#0b0f14" media="(prefers-color-scheme: dark)" />
   <meta name="theme-color" content="#f5f7fa" media="(prefers-color-scheme: light)" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="Analyzer" />
+  <meta name="apple-mobile-web-app-title" content="MarketPilot" />
   <link rel="apple-touch-icon" href="icons/icon-180.png" />
   <link rel="icon" href="icons/icon-192.png" />
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="stylesheet" href="styles.css" />
-  <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+  <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js" integrity="sha384-OK7vELvjHdhUFi31JYioPIcRHTROLdcDa6ZsNWgvgLaKj+9JqhU0Ad8g4wz3CXjA" crossorigin="anonymous"></script>
 </head>
 <body>
   <header class="topbar">
     <button id="back" class="icon-btn" aria-label="Back" hidden>‹</button>
-    <h1 id="title">Stock Analyzer</h1>
+    <h1 id="title">MarketPilot AI</h1>
     <span id="status" class="status"></span>
     <button id="refresh" class="icon-btn" aria-label="Refresh"><span>↻</span></button>
   </header>
+  <div id="statusbar" class="statusbar" role="status"></div>
 
   <div class="layout">
     <aside id="side" class="side"></aside>
@@ -32,6 +33,7 @@
 
   <nav class="tabbar">
     <button data-view="watch" class="active"><span>☰</span>Watchlist</button>
+    <button data-view="market"><span>◎</span>Market</button>
     <button data-view="scan"><span>▦</span>Scanner</button>
     <button data-view="portfolio"><span>◔</span>Portfolio</button>
     <button data-view="alerts"><span>🔔</span>Alerts</button>

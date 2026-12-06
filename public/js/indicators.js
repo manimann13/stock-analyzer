@@ -149,6 +149,14 @@ function candlePatterns(bars, i, scale) {
   const strong = (x) => Math.abs(x.c - x.o) >= 0.5 * (x.h - x.l) && Math.abs(x.c - x.o) >= 0.3 * scale;
   if ([pp, p, b].every((x) => x.c > x.o && strong(x)) && p.c > pp.c && b.c > p.c) res.push({ name: 'Three white soldiers', dir: 'bull' });
   if ([pp, p, b].every((x) => x.c < x.o && strong(x)) && p.c < pp.c && b.c < p.c) res.push({ name: 'Three black crows', dir: 'bear' });
+  // Additional single/two-bar patterns
+  if (meaningful && trend < 0 && upper >= 2 * body && lower <= 0.25 * range && body >= 0.05 * range) res.push({ name: 'Inverted hammer', dir: 'bull' });
+  if (meaningful && trend > 0 && lower >= 2 * body && upper <= 0.25 * range && body >= 0.05 * range) res.push({ name: 'Hanging man', dir: 'bear' });
+  if (b.h < p.h && b.l > p.l && (p.h - p.l) >= 0.5 * scale) res.push({ name: 'Inside bar', dir: 'neutral' });
+  if (b.h > p.h && b.l < p.l && body >= 0.5 * range && range >= scale) res.push({ name: 'Outside bar', dir: bull ? 'bull' : 'bear' });
+  if (meaningful && range >= scale && lower >= range * 0.66 && body <= range * 0.25) res.push({ name: 'Bullish pin bar', dir: 'bull' });
+  if (meaningful && range >= scale && upper >= range * 0.66 && body <= range * 0.25) res.push({ name: 'Bearish pin bar', dir: 'bear' });
+  if (body >= 0.95 * range && body >= 0.8 * scale) res.push({ name: bull ? 'Bullish marubozu' : 'Bearish marubozu', dir: bull ? 'bull' : 'bear' });
   return res;
 }
 
@@ -166,6 +174,14 @@ export const PATTERN_INFO = {
   'Evening star': 'Three-bar top reversal.',
   'Three white soldiers': 'Three strong up candles in a row.',
   'Three black crows': 'Three strong down candles in a row.',
+  'Inverted hammer': 'Long upper wick after a decline — buyers tested higher.',
+  'Hanging man': 'Hammer shape after a rise — possible exhaustion.',
+  'Inside bar': 'Range inside the prior bar — compression.',
+  'Outside bar': 'Range engulfs the prior bar’s high and low.',
+  'Bullish pin bar': 'Long lower tail rejecting lower prices.',
+  'Bearish pin bar': 'Long upper tail rejecting higher prices.',
+  'Bullish marubozu': 'Full-body up candle with almost no wicks.',
+  'Bearish marubozu': 'Full-body down candle with almost no wicks.',
   'EMA 9/21 bull cross': 'Fast EMA crossed above slow EMA.',
   'EMA 9/21 bear cross': 'Fast EMA crossed below slow EMA.',
   'Golden cross (50/200)': 'SMA 50 crossed above SMA 200.',

@@ -4,13 +4,22 @@ import {
 } from '../core.js';
 import { eventStats, mergeStats, finalize, STRATEGIES, runStrategy, alignDaily, returnsOf, correlation, beta, maxDrawdown } from '../backtest.js';
 import { lineChart } from '../charts.js';
+import { PERIODS_PER_YEAR } from '../ta-extra.js';
+import { renderSources, renderEngine, renderReport } from './more-pages.js';
+
+const US_EX = new Set(['NASDAQ', 'NYSE', 'NYSEArca', 'NYSE American', 'Cboe US', 'BATS', 'NasdaqGS', 'NasdaqGM', 'NasdaqCM']);
+const STOP = new Set(['inc', 'incorporated', 'corp', 'corporation', 'co', 'company', 'ltd', 'plc', 'sa', 'ag', 'nv', 'the', 'class', 'a', 'b', 'c', 'cdr', 'holdings', 'group']);
+const norm = (n) => String(n || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w && !STOP.has(w)).slice(0, 3).join(' ');
 
 const PAGES = {
+  report: { icon: '📰', title: 'Daily market report', desc: 'Market, watchlist verdicts, best setups, sweeps, analyst actions, earnings, risks.' },
   compare: { icon: '⇄', title: 'Compare', desc: 'Performance, volatility, drawdown, beta and correlation side by side.' },
   backtest: { icon: '⏱', title: 'Backtest lab', desc: 'How each pattern played out across your list, and strategy tests vs buy-and-hold.' },
   overlap: { icon: '◎', title: 'ETF overlap', desc: 'What’s inside your ETFs and how much they overlap.' },
   journal: { icon: '✎', title: 'Journal', desc: 'All your notes across tickers.' },
-  settings: { icon: '⚙︎', title: 'Settings & backup', desc: 'Lists, bulk add, extended hours, notifications, backup/restore.' },
+  engine: { icon: '⚖︎', title: 'Signal engine & refresh', desc: 'Score weights, BUY/SELL thresholds, Pro Scalper volume, refresh timer.' },
+  sources: { icon: 'ⓘ', title: 'Data sources & limitations', desc: 'What’s live, what’s estimated, what needs a key or paid data.' },
+  settings: { icon: '⚙︎', title: 'Settings & backup', desc: 'Lists, bulk add, verify tickers, extended hours, notifications, backup.' },
 };
 
 let charts = [];
@@ -26,7 +35,7 @@ export function renderMore(el) {
     return;
   }
   el.onclick = null;
-  ({ compare: renderCompare, backtest: renderBacktest, overlap: renderOverlap, journal: renderJournal, settings: renderSettings })[sub](el);
+  ({ report: renderReport, compare: renderCompare, backtest: renderBacktest, overlap: renderOverlap, journal: renderJournal, engine: renderEngine, sources: renderSources, settings: renderSettings })[sub](el);
 }
 
 // ---------------------------------------------------------------- compare
@@ -190,7 +199,9 @@ async function runStrategyTest() {
   out.innerHTML = '<div class="empty">Running…</div>';
   let d;
   try { d = await getChart(sym, bt.stf, { range: bt.stf === '1d' && bt.shist !== '2y' ? bt.shist : null }); } catch (e) { out.innerHTML = `<div class="empty err">${esc(e.message)}</div>`; return; }
-  const r = runStrategy(d.bars, bt.strat, { series: d.analysis.series });
+  const r = runStrategy(d.bars, bt.strat, { series: d.analysis.series, costBps: state.risk.costBps, ppy: PERIODS_PER_YEAR[bt.stf] || 252 });
+  const n2 = (x, k = 2) => (x == null || !Number.isFinite(x) ? '—' : x.toFixed(k));
+  const row = (lbl, m) => `<tr><td>${lbl}</td><td class="num">${m.count}</td><td class="num ${clsOf(m.totalRet)}">${fmtPct(m.totalRet, 1)}</td><td class="num">${m.winRate == null ? '—' : m.winRate.toFixed(0) + '%'}</td><td class="num">${n2(m.profitFactor)}</td><td class="num">${n2(m.sharpe)}</td><td class="num">−${m.maxDD.toFixed(1)}%</td></tr>`;
   const from = new Date(d.bars[0].t * 1000).toLocaleDateString(), to = new Date(d.bars[d.bars.length - 1].t * 1000).toLocaleDateString();
   destroyMore();
   out.innerHTML = `
@@ -198,15 +209,23 @@ async function runStrategyTest() {
     <div class="stats-grid">
       <div class="stat"><span>Strategy</span><b class="num ${clsOf(r.totalRet)}">${fmtPct(r.totalRet, 1)}</b></div>
       <div class="stat"><span>Buy & hold</span><b class="num ${clsOf(r.bhRet)}">${fmtPct(r.bhRet, 1)}</b></div>
-      <div class="stat"><span>Trades / win rate</span><b class="num">${r.trades.length} / ${r.winRate == null ? '—' : r.winRate.toFixed(0) + '%'}</b></div>
+      <div class="stat"><span>Trades / win rate</span><b class="num">${r.count} / ${r.winRate == null ? '—' : r.winRate.toFixed(0) + '%'}</b></div>
       <div class="stat"><span>Max drawdown (vs B&H)</span><b class="num">−${r.maxDD.toFixed(1)}% <small>(−${r.bhDD.toFixed(1)}%)</small></b></div>
-      <div class="stat"><span>Avg trade</span><b class="num ${clsOf(r.avgTrade)}">${fmtPct(r.avgTrade)}</b></div>
+      <div class="stat"><span>Profit factor</span><b class="num">${n2(r.profitFactor)}</b></div>
+      <div class="stat"><span>Expectancy / trade</span><b class="num ${clsOf(r.expectancy)}">${fmtPct(r.expectancy)}</b></div>
+      <div class="stat"><span>Avg win / avg loss</span><b class="num"><span class="up">${fmtPct(r.avgWin, 1)}</span> / <span class="down">${fmtPct(r.avgLoss, 1)}</span></b></div>
+      <div class="stat"><span>Sharpe / Sortino</span><b class="num">${n2(r.sharpe)} / ${n2(r.sortino)} <small>(B&H ${n2(r.bh_sharpe)})</small></b></div>
+      <div class="stat"><span>Avg holding</span><b class="num">${r.avgHold != null ? r.avgHold.toFixed(1) + ' bars' : '—'}</b></div>
       <div class="stat"><span>Time in market</span><b class="num">${r.exposure.toFixed(0)}%</b></div>
     </div>
+    <h3>In-sample vs out-of-sample <span class="small muted">(split at ${r.splitT ? new Date(r.splitT * 1000).toLocaleDateString() : '—'} · 70/30)</span></h3>
+    <div class="scan-wrap"><table class="tbl"><thead><tr><th>Period</th><th>Trades</th><th>Return</th><th>Win</th><th>PF</th><th>Sharpe</th><th>Max DD</th></tr></thead><tbody>
+      ${row('In-sample (first 70%)', r.inSample)}${row('Out-of-sample (last 30%)', r.outOfSample)}</tbody></table></div>
+    <p class="note">Costs: ${r.costBps} bps per side (commission + slippage, set in Portfolio → Risk manager). Rules are fixed, not optimized, so the out-of-sample period is a genuine test — if it’s much worse than in-sample, treat the edge as unreliable. Long-only; survivorship bias applies when testing today’s winners.</p>
     <div class="chart-box"><div id="st-chart" class="cmp-chart"></div></div>
     <h3>Last trades</h3>
     <table class="tbl"><thead><tr><th>Entry</th><th>Exit</th><th>Return</th></tr></thead><tbody>
-      ${r.trades.slice(-15).reverse().map((t) => `<tr><td class="small">${new Date(d.bars[t.entryI].t * 1000).toLocaleDateString()} @ ${fmtPx(t.entry)}</td><td class="small">${t.open ? '<i>open</i>' : `${new Date(d.bars[t.exitI].t * 1000).toLocaleDateString()} @ ${fmtPx(t.exit)}`}</td><td class="num ${clsOf(t.ret)}">${fmtPct(t.ret)}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">No trades triggered.</td></tr>'}
+      ${r.trades.slice(-15).reverse().map((t) => `<tr><td class="small">${new Date(d.bars[t.entryI].t * 1000).toLocaleDateString()} @ ${fmtPx(t.entry)}</td><td class="small">${t.open ? '<i>open</i>' : `${new Date(d.bars[t.exitI].t * 1000).toLocaleDateString()} @ ${fmtPx(t.exit)}${t.reason && t.reason !== 'signal' ? ` (${t.reason})` : ''}`}</td><td class="num ${clsOf(t.ret)}">${fmtPct(t.ret)}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">No trades triggered.</td></tr>'}
     </tbody></table>`;
   const off = d.gmtoffset || 0;
   charts.push(lineChart($('#st-chart'), [
@@ -286,6 +305,11 @@ function renderSettings(el) {
         <button class="btn secondary sm" data-open="${esc(l.id)}">Open</button><button class="btn danger" data-del-list="${esc(l.id)}" aria-label="Delete list" ${state.lists.length === 1 ? 'disabled' : ''}>✕</button></div>`).join('')}
       <button class="btn secondary" id="new-list" style="margin-top:8px">＋ New list</button>
     </div>
+    <div class="card"><h2>Verify tickers</h2>
+      <p class="small muted" style="margin-top:0">Checks every ticker on your lists: does it exist, what company/exchange it is, and whether the name also trades under other symbols (ambiguous).</p>
+      <button class="btn secondary sm" id="verify-btn">Verify all tickers</button>
+      <div id="verify-out"></div>
+    </div>
     <div class="card"><h2>Add many tickers at once</h2>
       <p class="small muted" style="margin-top:0">Paste tickers separated by commas, spaces or new lines. They’re checked and added to <b>${esc(currentList().name)}</b>.</p>
       <textarea id="bulk" rows="3" placeholder="AMZN, AAPL, TSM, AMD, SMH, 000660.KS" autocapitalize="characters"></textarea>
@@ -345,6 +369,38 @@ function renderSettings(el) {
       try { Object.keys(localStorage).filter((k) => k.startsWith('sa:')).forEach((k) => localStorage.removeItem(k)); } catch { /* ignore */ }
       location.reload();
     }
+  };
+  $('#verify-btn', el).onclick = async () => {
+    const out = $('#verify-out', el), btn = $('#verify-btn', el);
+    btn.disabled = true; out.innerHTML = '<p class="small muted">Checking…</p>';
+    const syms = [...new Set(state.lists.flatMap((l) => l.tickers))];
+    const q = {};
+    for (let i = 0; i < syms.length; i += 40) {
+      try { const j = await getJSON(`/api/quotes?symbols=${syms.slice(i, i + 40).map(encodeURIComponent).join(',')}`); for (const x of j.quotes) q[x.symbol] = x; } catch { /* shown as unknown */ }
+    }
+    const rows = [];
+    await pool(syms, 4, async (sym) => {
+      const x = q[sym];
+      let others = [];
+      if (x && !x.error) {
+        try {
+          const res = await getJSON(`/api/search?q=${encodeURIComponent((x.name || sym).split(/[ ,.]/)[0])}&quotes=10`);
+          const key = norm(x.name);
+          others = res.quotes.filter((r) => r.symbol !== sym && key && norm(r.name) === key && !/=F$|-USD$/.test(r.symbol));
+        } catch { /* ignore */ }
+      }
+      rows.push({ sym, x, others });
+    });
+    rows.sort((a, b) => a.sym.localeCompare(b.sym));
+    btn.disabled = false;
+    out.innerHTML = `<div class="scan-wrap"><table class="tbl"><thead><tr><th>Ticker</th><th>Company · exchange</th><th>Status</th></tr></thead><tbody>${rows.map(({ sym, x, others }) => {
+      const bad = !x || x.error || x.price == null;
+      return `<tr><td><b>${esc(sym)}</b></td><td class="small">${bad ? '—' : `${esc(x.name)} · ${esc(x.exchange || '')} · ${esc(x.type || '')}`}</td>
+        <td class="small">${bad ? `<span class="down">Invalid or delisted${x?.error ? `: ${esc(x.error)}` : ''}</span>` : (() => {
+          const us = others.filter((o) => US_EX.has(o.exchange)), intl = others.filter((o) => !US_EX.has(o.exchange));
+          return `<span class="up">✓ Verified</span>${us.length ? `<br><span class="chip sm bear">Ambiguous</span> also US-listed as ${us.map((o) => esc(o.symbol)).join(', ')}` : ''}${intl.length ? `<br><span class="muted">Also trades abroad: ${intl.slice(0, 3).map((o) => `${esc(o.symbol)} (${esc(o.exchange)})`).join(', ')}</span>` : ''}`;
+        })()}</td></tr>`;
+    }).join('')}</tbody></table></div><p class="note">“Ambiguous” = the same company has another US ticker (e.g. a second share class). Make sure you analyze the listing you actually trade. Renamed/merged tickers show as invalid here.</p>`;
   };
   $('#ext', el).onchange = (e) => { state.settings.extended = e.target.checked; save(); toast(e.target.checked ? 'Extended hours on' : 'Extended hours off'); };
   $('#imp-file', el).onchange = async (e) => { const f = e.target.files?.[0]; if (f) restore(await f.text()); };

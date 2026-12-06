@@ -1,16 +1,33 @@
 import {
   $, esc, state, save, nav, TFS, TF_LABEL, VISIBLE_BARS, RANGE_LABEL, tfSeg, scoreChip, fmtPx, fmtPct, fmtSigned, fmtTime, fmtBig, fmtDate,
-  ago, dirOf, clsOf, dirCls, dirIcon, getChart, peekChart, getProfile, getNews, pool, toast, uid, allSymbols, addToList, currentList, desktop,
+  ago, dirOf, clsOf, dirCls, dirIcon, getChart, peekChart, getProfile, getNews, getResearch, getOptions, getMarketCtx, pool, toast, uid,
+  allSymbols, addToList, currentList, desktop, isIntraday, safeUrl,
 } from '../core.js';
 import { describe, PATTERN_INFO } from '../indicators.js';
 import { eventStats, finalize } from '../backtest.js';
 import { LWC, themeColors, baseOpts, alpha } from '../charts.js';
+import { deepAnalyze, HIGHER_TF } from '../deep.js';
+import { periodLevels } from '../structure.js';
+import { histVol } from '../ta-extra.js';
+import { proScalper } from '../scalper.js';
+import { evaluate, horizons, DEFAULT_WEIGHTS, DEFAULT_THRESHOLDS } from '../signal.js';
+import { optionsAnalytics } from '../options-math.js';
+import { classifyHeadline, newsSummary } from '../news-sentiment.js';
+import { Overlay } from '../overlay.js';
+import { renderVerdict, renderScalper, renderOptionsCard, renderResearchCard, sigBadge } from './report.js';
 
 let C = null;
 let btHorizon = 10;
 
 const OVERLAY_KEYS = { ema: ['ema9', 'ema21'], sma: ['sma50', 'sma200'], bb: ['bbU', 'bbM', 'bbL'], vwap: ['vwap'] };
-const OVERLAY_LABELS = { ema: 'EMA 9/21', sma: 'SMA 50/200', bb: 'Bollinger', vwap: 'VWAP', sr: 'Support/Resist.', fib: 'Fibonacci', forms: 'Trendlines', lines: 'My lines', markers: 'Pattern markers' };
+const EXTRA_KEYS = { emax: ['ema20', 'ema50', 'ema100', 'ema200'], kc: ['kcU', 'kcM', 'kcL'] };
+const OVERLAY_GROUPS = [
+  ['Moving averages & bands', { ema: 'EMA 9/21', emax: 'EMA 20/50/100/200', sma: 'SMA 50/200', bb: 'Bollinger', kc: 'Keltner', vwap: 'VWAP', avwap: 'Anchored VWAP' }],
+  ['Levels', { sr: 'Support/Resist.', levels: 'Session & weekly levels', vp: 'Volume profile (POC/VA)', fib: 'Fibonacci', forms: 'Trendlines', lines: 'My lines' }],
+  ['Smart-money concepts', { zones: 'Supply/Demand', ob: 'Order blocks', fvg: 'Fair value gaps', sweeps: 'Liquidity sweeps', absorb: 'Absorption (est.)', struct: 'BOS / CHoCH' }],
+  ['Markers', { markers: 'Candles & patterns' }],
+];
+const PANES = { rsi: 'RSI 14', macd: 'MACD 12/26/9', stoch: 'Stochastic 14/3', srsi: 'Stoch RSI', adx: 'ADX 14 (+DI/−DI)', obv: 'On-balance volume', mfi: 'Money Flow Index', roc: 'Rate of change 12', ad: 'Accumulation/Distribution', rvol: 'Relative volume' };
 const SHORT = {
   'Doji': 'Doji', 'Hammer': 'Ham', 'Shooting star': 'SStar', 'Bullish engulfing': 'Engulf', 'Bearish engulfing': 'Engulf', 'Morning star': 'MStar', 'Evening star': 'EStar',
   'Three white soldiers': '3WS', 'Three black crows': '3BC', 'EMA 9/21 bull cross': 'EMA×', 'EMA 9/21 bear cross': 'EMA×', 'Golden cross (50/200)': 'Golden', 'Death cross (50/200)': 'Death',
@@ -21,7 +38,8 @@ const SHORT = {
 
 export function destroyChart() {
   if (!C) return;
-  C.main.remove(); C.rsiC.remove(); C.macdC.remove();
+  C.overlay?.destroy();
+  C.main.remove(); C.paneA.remove(); C.paneB.remove();
   C = null;
 }
 
@@ -38,18 +56,13 @@ function build(sym, tf) {
   const ov = {
     ema9: line('#f59e0b'), ema21: line('#8b5cf6'), sma50: line('#06b6d4'), sma200: line('#ec4899', 2),
     bbU: line(col.text, 1, 2), bbM: line(col.text, 1, 3), bbL: line(col.text, 1, 2), vwap: line('#eab308', 1.5, 2),
+    ema20: line('#fb923c', 1), ema50: line('#38bdf8', 1), ema100: line('#a3e635', 1), ema200: line('#f472b6', 1.5),
+    kcU: line('#14b8a6', 1, 2), kcM: line('#14b8a6', 1, 3), kcL: line('#14b8a6', 1, 2),
+    avLow: line(col.up, 1.5, 1), avHigh: line(col.down, 1.5, 1),
   };
   const sub = baseOpts(col, { showTime: false, logo: false });
-  const rsiC = L.createChart($('#c-rsi'), sub);
-  const rsiS = rsiC.addLineSeries({ color: col.accent, lineWidth: 1.5, priceLineVisible: false });
-  rsiS.createPriceLine({ price: 70, color: col.down, lineStyle: 2, lineWidth: 1, axisLabelVisible: false });
-  rsiS.createPriceLine({ price: 30, color: col.up, lineStyle: 2, lineWidth: 1, axisLabelVisible: false });
-  const macdC = L.createChart($('#c-macd'), sub);
-  const hist = macdC.addHistogramSeries({ priceLineVisible: false, lastValueVisible: false });
-  const mline = macdC.addLineSeries({ color: col.accent, lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false });
-  const sline = macdC.addLineSeries({ color: '#f59e0b', lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false });
-
-  const charts = [main, rsiC, macdC];
+  const paneA = L.createChart($('#c-paneA'), sub), paneB = L.createChart($('#c-paneB'), sub);
+  const charts = [main, paneA, paneB];
   let syncing = false;
   charts.forEach((c) => c.timeScale().subscribeVisibleLogicalRangeChange((r) => {
     if (syncing || !r) return;
@@ -69,20 +82,44 @@ function build(sym, tf) {
     $('#add-line-mode')?.classList.remove('on');
     addLine(C.sym, +price.toFixed(price < 1 ? 4 : 2), '', false);
   });
+  const overlay = new Overlay($('#c-main'), main, candles);
+  C = { main, candles, vol, ov, paneA, paneB, paneSeries: [[], []], priceLines: [], formSeries: [], overlay, sym, tf, fitted: false, col, addMode: false, ctx: {}, d: null };
+}
 
-  C = { main, candles, vol, ov, rsiC, rsiS, macdC, hist, mline, sline, priceLines: [], fibLines: [], userLines: [], formSeries: [], sym, tf, fitted: false, col, addMode: false };
+// ---------------------------------------------------------------- lower panes
+function fillPane(idx, d) {
+  const chart = idx ? C.paneB : C.paneA, key = state.settings.panes[idx], col = C.col;
+  C.paneSeries[idx].forEach((s) => chart.removeSeries(s));
+  C.paneSeries[idx] = [];
+  const lbl = $(`#pane-label-${idx}`);
+  if (lbl) lbl.textContent = PANES[key] || '';
+  const a = d.analysis.series, x = d.deep?.ext || {}, bars = d.bars, T = (t) => t + (d.gmtoffset || 0);
+  const ser = (arr) => bars.map((b, i) => (arr && arr[i] != null ? { time: T(b.t), value: arr[i] } : { time: T(b.t) }));
+  const add = (arr, color, opts = {}) => { const s = chart.addLineSeries({ color, lineWidth: 1.5, priceLineVisible: false, lastValueVisible: !!opts.last, ...opts }); s.setData(ser(arr)); C.paneSeries[idx].push(s); return s; };
+  const hist = (arr, colorFn) => { const s = chart.addHistogramSeries({ priceLineVisible: false, lastValueVisible: false }); s.setData(bars.map((b, i) => (arr?.[i] == null ? { time: T(b.t) } : { time: T(b.t), value: arr[i], color: colorFn(arr[i], i) }))); C.paneSeries[idx].push(s); return s; };
+  const guides = (s, levels) => levels.forEach(([p, c]) => s.createPriceLine({ price: p, color: c, lineStyle: 2, lineWidth: 1, axisLabelVisible: false }));
+  switch (key) {
+    case 'rsi': guides(add(a.rsi, col.accent, { last: true }), [[70, col.down], [30, col.up]]); break;
+    case 'macd': hist(a.hist, (h) => alpha(h >= 0 ? col.up : col.down, '99')); add(a.macd, col.accent); add(a.signal, '#f59e0b'); break;
+    case 'stoch': guides(add(x.stochK, col.accent, { last: true }), [[80, col.down], [20, col.up]]); add(x.stochD, '#f59e0b'); break;
+    case 'srsi': guides(add(x.srsiK, col.accent, { last: true }), [[80, col.down], [20, col.up]]); add(x.srsiD, '#f59e0b'); break;
+    case 'adx': guides(add(x.adx, col.fg, { last: true }), [[25, col.text]]); add(x.pdi, col.up, { lineWidth: 1 }); add(x.mdi, col.down, { lineWidth: 1 }); break;
+    case 'obv': add(x.obv, col.accent, { last: true }); break;
+    case 'mfi': guides(add(x.mfi, col.accent, { last: true }), [[80, col.down], [20, col.up]]); break;
+    case 'roc': guides(add(x.roc, col.accent, { last: true }), [[0, col.text]]); break;
+    case 'ad': add(x.ad, col.accent, { last: true }); break;
+    case 'rvol': guides(hist(x.rvol, (v) => alpha(v >= 1.5 ? '#f59e0b' : col.text, '88')), [[1.5, '#f59e0b']]); break;
+  }
 }
 
 // ---------------------------------------------------------------- price lines (user)
 function addLine(sym, price, label, withAlert) {
   const q = state.quotes[sym];
-  const id = uid();
-  const line = { id, price, label: label || '' };
+  const line = { id: uid(), price, label: label || '' };
   if (withAlert) {
     const now = q?.price ?? peekChart(sym, state.tf)?.price;
-    const type = now != null && price < now ? 'price_below' : 'price_above';
     const aid = uid();
-    state.alerts.push({ id: aid, symbol: sym, type, value: price, tf: state.tf, repeat: false, active: true });
+    state.alerts.push({ id: aid, symbol: sym, type: now != null && price < now ? 'price_below' : 'price_above', value: price, tf: state.tf, repeat: false, active: true });
     line.alertId = aid;
   }
   (state.lines[sym] ||= []).push(line);
@@ -92,10 +129,7 @@ function addLine(sym, price, label, withAlert) {
   renderLinesCard();
 }
 
-function redraw() {
-  const d = C && peekChart(C.sym, C.tf);
-  if (d) renderData(d);
-}
+function redraw() { if (C?.d) renderData(C.d); }
 
 // ---------------------------------------------------------------- view
 export function renderChartView(el) {
@@ -110,27 +144,37 @@ export function renderChartView(el) {
       <button class="btn secondary sm" id="act-alert">🔔 Alert</button>
       <button class="btn secondary sm" id="act-port">💼 Portfolio</button>
       <button class="btn secondary sm" id="act-compare">⇄ Compare</button>
+      <a class="btn secondary sm" href="#verdict">Verdict ↓</a>
     </div>
     ${tfSeg('chart-tf', state.tf)}
-    <div class="toggles" id="ov">${Object.keys(OVERLAY_LABELS).map((k) => `<button class="toggle ${state.overlays[k] ? 'on' : ''}" data-ov="${k}">${OVERLAY_LABELS[k]}</button>`).join('')}</div>
+    <details class="ind-panel"><summary>Indicators & overlays</summary>
+      ${OVERLAY_GROUPS.map(([g, items]) => `<div class="ind-group"><span class="small muted">${g}</span><div class="toggles">${Object.entries(items).map(([k, v]) => `<button class="toggle ${state.overlays[k] ? 'on' : ''}" data-ov="${k}">${v}</button>`).join('')}</div></div>`).join('')}
+      <div class="ind-group"><span class="small muted">Lower panes</span><div class="toolbar">
+        ${[0, 1].map((i) => `<select data-pane="${i}" aria-label="Indicator pane ${i + 1}">${Object.entries(PANES).map(([k, v]) => `<option value="${k}" ${state.settings.panes[i] === k ? 'selected' : ''}>${v}</option>`).join('')}</select>`).join('')}
+      </div></div>
+    </details>
     <div class="chart-box">
       <div class="legend" id="legend"></div>
       <button class="toggle add-line" id="add-line-mode" title="Tap the chart to place a price line">＋ Line</button>
       <div id="c-main"></div>
-      <div style="position:relative"><span class="pane-label">RSI 14</span><div id="c-rsi"></div></div>
-      <div style="position:relative"><span class="pane-label">MACD 12/26/9</span><div id="c-macd"></div></div>
+      <div style="position:relative"><span class="pane-label" id="pane-label-0"></span><div id="c-paneA" class="pane"></div></div>
+      <div style="position:relative"><span class="pane-label" id="pane-label-1"></span><div id="c-paneB" class="pane"></div></div>
     </div>
-    <div class="card" id="mtf"></div>
-    <div class="card" id="summary"><h2>Summary</h2><div class="empty">Analyzing…</div></div>
+    <div class="legend-row small" id="ov-legend"></div>
+    <div class="card verdict-card" id="verdict"></div>
+    <div class="grid2"><div class="card" id="scalper"></div><div class="card" id="mtf-card"><div id="mtf"></div><div id="summary"></div></div></div>
     <div class="grid2"><div class="card" id="signals"></div><div class="card" id="levels"></div></div>
+    <div class="card" id="smc"></div>
+    <div class="card" id="options"></div>
+    <div class="card" id="research"></div>
     <div class="grid2"><div class="card" id="events"></div><div class="card" id="bt"></div></div>
     <div class="grid2"><div class="card" id="lines-card"></div><div class="card" id="notes-card"></div></div>
-    <div class="card" id="profile"><h2>Fundamentals</h2><div class="empty">Loading…</div></div>
+    <div class="card" id="profile"><h2>Company profile</h2><div class="empty">Loading…</div></div>
     <div class="card" id="news"><h2>News</h2><div class="empty">Loading…</div></div>
-    <p class="note">Signals are rules-based technical indicators calculated in your browser. They describe what price has done, not what it will do — not financial advice.</p>`;
+    <p class="note">Everything here is computed from free, delayed data. Signals describe what price has done, not what it will do — not financial advice. Manual approval required for every trade.</p>`;
 
   $('#chart-tf').onclick = (e) => { const b = e.target.closest('button[data-tf]'); if (b) setTf(b.dataset.tf); };
-  $('#ov').onclick = (e) => {
+  el.querySelector('.ind-panel').onclick = (e) => {
     const b = e.target.closest('[data-ov]');
     if (!b) return;
     const k = b.dataset.ov;
@@ -138,15 +182,19 @@ export function renderChartView(el) {
     b.classList.toggle('on', state.overlays[k]);
     save(); redraw();
   };
+  el.querySelector('.ind-panel').onchange = (e) => {
+    const s = e.target.closest('[data-pane]');
+    if (!s) return;
+    state.settings.panes[+s.dataset.pane] = s.value; save();
+    if (C?.d) fillPane(+s.dataset.pane, C.d);
+  };
   $('#add-line-mode').onclick = (e) => {
     if (!C) return;
     C.addMode = !C.addMode;
     e.currentTarget.classList.toggle('on', C.addMode);
     if (C.addMode) toast('Tap the chart at the price you want');
   };
-  $('#act-list').onclick = () => {
-    if (addToList(sym)) { toast(`Added ${sym} to ${currentList().name}`); $('#act-list').textContent = '✓ In list'; nav.render(); }
-  };
+  $('#act-list').onclick = () => { if (addToList(sym)) { toast(`Added ${sym} to ${currentList().name}`); $('#act-list').textContent = '✓ In list'; nav.render(); } };
   $('#act-alert').onclick = () => { state.alertDraft = { symbol: sym, tf: state.tf }; nav.go('alerts'); };
   $('#act-port').onclick = () => { state.portDraft = { symbol: sym }; nav.go('portfolio'); };
   $('#act-compare').onclick = () => {
@@ -156,27 +204,24 @@ export function renderChartView(el) {
   };
 
   build(sym, state.tf);
+  renderVerdict($('#verdict'), { tf: state.tf });
   renderMTF();
   renderLinesCard();
   renderNotesCard();
-  loadProfile(sym);
-  loadNews(sym);
+  loadContext(sym);
   const d = peekChart(sym, state.tf);
   if (d) renderData(d);
 }
 
 function setTf(tf) {
-  if (tf === state.tf) return;
+  if (tf === state.tf || !C) return;
   state.tf = tf; save();
-  if (C) { C.tf = tf; C.fitted = false; }
-  $$tf();
+  C.tf = tf; C.fitted = false;
+  document.querySelectorAll('#chart-tf button').forEach((b) => b.classList.toggle('active', b.dataset.tf === state.tf));
   const d = peekChart(C.sym, tf);
   if (d) renderData(d);
   nav.refresh();
   if (desktop.matches) nav.renderSide();
-}
-function $$tf() {
-  document.querySelectorAll('#chart-tf button').forEach((b) => b.classList.toggle('active', b.dataset.tf === state.tf));
 }
 
 export async function loadChart(force = false) {
@@ -188,131 +233,256 @@ export async function loadChart(force = false) {
   } catch (e) {
     if (C && C.sym === sym) $('#q-meta').innerHTML = `<span class="err">${esc(e.message)}</span>`;
   }
-  pool(TFS.filter((t) => t !== tf), 2, async (t) => { await getChart(sym, t); if (C?.sym === sym) renderMTF(); });
+  // Other timeframes feed the multi-timeframe strip, higher-TF trend and trading-style views.
+  pool(TFS.filter((t) => t !== tf), 2, async (t) => { await getChart(sym, t); if (C?.sym === sym) { renderMTF(); scheduleVerdict(); } });
 }
 
+// ---------------------------------------------------------------- async context (options, research, news, market)
+async function loadContext(sym) {
+  const done = (k, v) => { if (C?.sym !== sym) return false; C.ctx[k] = v; scheduleVerdict(); return true; };
+  C.ctx.loading = 4;
+  const fin = () => { if (C?.sym === sym) { C.ctx.loading--; scheduleVerdict(); } };
+  getResearch(sym).then((r) => { if (done('research', r)) renderResearchCard($('#research'), r, r.price); }).catch((e) => { if (C?.sym === sym) renderResearchCard($('#research'), null, null, e.message); }).finally(fin);
+  loadOptions(sym).finally(fin);
+  getNews(sym).then((n) => { if (done('news', newsSummary(n))) renderNews(n); }).catch((e) => { if (C?.sym === sym) $('#news').innerHTML = `<h2>News</h2><div class="empty">${esc(e.message)}</div>`; }).finally(fin);
+  getMarketCtx().then((m) => done('market', m)).catch(() => {}).finally(fin);
+  getProfile(sym).then((p) => { if (C?.sym === sym) renderProfile(p); }).catch((e) => { if (C?.sym === sym) $('#profile').innerHTML = `<h2>Company profile</h2><div class="empty">${esc(e.message)}</div>`; });
+  getChart(sym, '1d').then((d1) => {
+    if (C?.sym !== sym) return;
+    const L = d1.bars.length - 1, avgV = d1.bars.slice(-20).reduce((a, b) => a + b.v, 0) / Math.min(20, d1.bars.length);
+    C.ctx.liquidity = { avgDollarVol: avgV * d1.bars[L].c };
+    C.ctx.period = periodLevels(d1.bars);
+    C.ctx.hv = histVol(d1.bars.map((b) => b.c), 20, 252);
+    if (C.ctx.chain) renderOptionsCard($('#options'), { sym, chain: C.ctx.chain, oa: C.ctx.optionsA, hv: C.ctx.hv, onExpiry: (dt) => loadOptions(sym, dt) });
+    scheduleVerdict();
+  }).catch(() => {});
+}
+
+async function loadOptions(sym, date) {
+  renderOptionsCard($('#options'), { sym });
+  try {
+    const chain = await getOptions(sym, date);
+    if (C?.sym !== sym) return;
+    const oa = optionsAnalytics(chain);
+    C.ctx.optionsA = oa; C.ctx.chain = chain;
+    renderOptionsCard($('#options'), { sym, chain, oa, hv: C.ctx.hv, onExpiry: (dt) => loadOptions(sym, dt) });
+    scheduleVerdict();
+  } catch (e) {
+    if (C?.sym === sym) renderOptionsCard($('#options'), { sym, error: `${e.message}. Options data is available for most US stocks and ETFs.` });
+  }
+}
+
+let vTimer;
+function scheduleVerdict() { clearTimeout(vTimer); vTimer = setTimeout(updateVerdict, 120); }
+
+function updateVerdict() {
+  if (!C?.d?.deep?.ok) return;
+  const d = C.d, sym = C.sym, tf = C.tf;
+  const htf = HIGHER_TF[tf];
+  const hs = htf ? state.scan[sym]?.[htf] : null;
+  const htfTrend = hs && hs.label !== 'Not enough data' ? (hs.score >= 15 ? 1 : hs.score <= -15 ? -1 : 0) : 0;
+  const sc = proScalper(d, d.deep, { htfTrend, htfLabel: htf ? TF_LABEL[htf] : 'Higher TF', cfg: { rvol: state.engine.scalperRvol, minRR: state.risk.minRR }, marketOpen: d.marketOpen });
+  const ev = evaluate({
+    d, deep: d.deep, scalper: sc, optionsA: C.ctx.optionsA, research: C.ctx.research, news: C.ctx.news, market: C.ctx.market, liquidity: C.ctx.liquidity,
+    weights: { ...DEFAULT_WEIGHTS, ...(state.engine.weights || {}) }, thresholds: { ...DEFAULT_THRESHOLDS, ...(state.engine.thresholds || {}) }, risk: state.risk,
+  });
+  state.signals[`${sym}|${tf}`] = { signal: ev.signal, quality: ev.quality, direction: ev.direction, scalper: sc.signal, ts: Date.now() };
+  renderVerdict($('#verdict'), { tf, ev, hz: horizons(state.scan[sym], C.ctx.research), loading: C.ctx.loading > 0 });
+  renderScalper($('#scalper'), { sym, tf, sc });
+  $('#q-badges').innerHTML = `${sigBadge(ev.signal, true)}${C.ctx.earnBadge || ''}`;
+}
+
+// ---------------------------------------------------------------- main render
 function renderData(d) {
   if (!C) return;
-  const a = d.analysis, off = d.gmtoffset || 0, bars = d.bars, col = C.col;
+  C.d = d;
+  const deep = deepAnalyze(d, C.tf);
+  const a = d.analysis, off = d.gmtoffset || 0, bars = d.bars, col = C.col, n = bars.length;
   const T = (t) => t + off; // exchange-local time on the axis
   const fade = (c) => alpha(c, '66');
+  const O = state.overlays;
 
   C.candles.setData(bars.map((b) => {
-    const up = b.c >= b.o;
-    const base = { time: T(b.t), open: b.o, high: b.h, low: b.l, close: b.c };
+    const up = b.c >= b.o, base = { time: T(b.t), open: b.o, high: b.h, low: b.l, close: b.c };
     return b.x ? { ...base, color: fade(up ? col.up : col.down), wickColor: fade(up ? col.up : col.down) } : base;
   }));
   C.vol.setData(bars.map((b) => ({ time: T(b.t), value: b.v, color: alpha(b.c >= b.o ? col.up : col.down, b.x ? '22' : '55') })));
   const ser = (arr) => bars.map((b, i) => (arr && arr[i] != null ? { time: T(b.t), value: arr[i] } : { time: T(b.t) }));
-  for (const [k, keys] of Object.entries(OVERLAY_KEYS)) for (const s of keys) C.ov[s].setData(state.overlays[k] && a.series[s] ? ser(a.series[s]) : []);
-  C.rsiS.setData(ser(a.series.rsi));
-  C.mline.setData(ser(a.series.macd));
-  C.sline.setData(ser(a.series.signal));
-  C.hist.setData(bars.map((b, i) => { const h = a.series.hist?.[i]; return h == null ? { time: T(b.t) } : { time: T(b.t), value: h, color: alpha(h >= 0 ? col.up : col.down, '99') }; }));
+  for (const [k, keys] of Object.entries(OVERLAY_KEYS)) for (const s of keys) C.ov[s].setData(O[k] && a.series[s] ? ser(a.series[s]) : []);
+  for (const [k, keys] of Object.entries(EXTRA_KEYS)) for (const s of keys) C.ov[s].setData(O[k] && deep.ok ? ser(deep.ext[s]) : []);
+  C.ov.avLow.setData(O.avwap && deep.ok ? ser(deep.avwap.low) : []);
+  C.ov.avHigh.setData(O.avwap && deep.ok ? ser(deep.avwap.high) : []);
+  fillPane(0, d); fillPane(1, d);
 
-  C.candles.setMarkers(state.overlays.markers
-    ? a.events.filter((e) => e.dir !== 'neutral' && e.kind !== 'gap' && e.i >= bars.length - (desktop.matches ? 120 : 60)).map((e) => {
-      const major = e.kind === 'structure' || e.kind === 'divergence' || e.name.includes('cross (50/200)');
-      return {
-        time: T(e.t), position: e.dir === 'bear' ? 'aboveBar' : 'belowBar', color: e.dir === 'bull' ? col.up : col.down,
-        shape: e.dir === 'bull' ? 'arrowUp' : 'arrowDown', size: major ? 1.4 : 0.8, text: major ? SHORT[e.name] || e.name : '',
-      };
-    })
-    : []);
+  // ---- markers (candles/patterns, structure, sweeps) — must be sorted by time
+  const win = n - (desktop.matches ? 120 : 60), win2 = n - (desktop.matches ? 120 : 30);
+  const mk = [];
+  if (O.markers) for (const e of a.events) {
+    if (e.dir === 'neutral' || e.kind === 'gap' || e.i < win) continue;
+    const major = e.kind === 'structure' || e.kind === 'divergence' || e.name.includes('cross (50/200)');
+    mk.push({ time: T(e.t), position: e.dir === 'bear' ? 'aboveBar' : 'belowBar', color: e.dir === 'bull' ? col.up : col.down, shape: e.dir === 'bull' ? 'arrowUp' : 'arrowDown', size: major ? 1.4 : 0.8, text: major ? SHORT[e.name] || e.name : '' });
+  }
+  if (deep.ok && O.struct) for (const e of deep.ms.events) if (e.i >= win2) mk.push({ time: T(e.t), position: e.dir === 'bear' ? 'belowBar' : 'aboveBar', color: e.dir === 'bull' ? '#38bdf8' : '#f97316', shape: 'square', size: 0.6, text: e.name });
+  if (deep.ok && O.sweeps) for (const e of deep.sweeps) if (e.i >= win2) mk.push({ time: T(e.t), position: e.dir === 'bull' ? 'belowBar' : 'aboveBar', color: '#eab308', shape: 'circle', size: e.status === 'confirmed' ? 1.2 : 0.8, text: e.status === 'confirmed' ? 'Sweep' : 'Sweep?' });
+  mk.sort((x, y) => x.time - y.time);
+  C.candles.setMarkers(mk);
 
-  for (const arr of [C.priceLines, C.fibLines, C.userLines]) { arr.forEach((pl) => C.candles.removePriceLine(pl)); arr.length = 0; }
-  if (state.overlays.sr) {
-    for (const l of a.levels.resistance.slice(0, 2)) C.priceLines.push(C.candles.createPriceLine({ price: l.price, color: col.down, lineWidth: 1, lineStyle: 1, axisLabelVisible: true, title: 'R' }));
-    for (const l of a.levels.support.slice(0, 2)) C.priceLines.push(C.candles.createPriceLine({ price: l.price, color: col.up, lineWidth: 1, lineStyle: 1, axisLabelVisible: true, title: 'S' }));
+  // ---- price lines
+  C.priceLines.forEach((pl) => C.candles.removePriceLine(pl));
+  C.priceLines = [];
+  const pl = (price, color, title, style = 1, width = 1, axis = true) => { if (price != null && Number.isFinite(price)) C.priceLines.push(C.candles.createPriceLine({ price, color, lineWidth: width, lineStyle: style, axisLabelVisible: axis, title })); };
+  if (O.sr) { a.levels.resistance.slice(0, 2).forEach((l) => pl(l.price, col.down, 'R')); a.levels.support.slice(0, 2).forEach((l) => pl(l.price, col.up, 'S')); }
+  if (O.fib && a.fib) a.fib.levels.forEach((l) => pl(l.price, '#a78bfa', `${(l.r * 100).toFixed(1)}%`, 3, 1, false));
+  if (O.lines) for (const l of state.lines[C.sym] || []) pl(l.price, col.accent, l.label || (l.alertId ? '🔔' : ''), 0, 2);
+  if (deep.ok && O.levels) {
+    const s = deep.sess, lv = '#94a3b8';
+    pl(s.pdh, lv, 'PDH', 2); pl(s.pdl, lv, 'PDL', 2); pl(s.pmh, '#c084fc', 'PMH', 2); pl(s.pml, '#c084fc', 'PML', 2);
+    if (s.orb15) { pl(s.orb15.h, '#22d3ee', 'ORB H', 3, 1, false); pl(s.orb15.l, '#22d3ee', 'ORB L', 3, 1, false); }
+    const p = C.ctx.period;
+    if (p?.prevWeek) { pl(p.prevWeek.h, '#64748b', 'PWH', 3, 1, false); pl(p.prevWeek.l, '#64748b', 'PWL', 3, 1, false); }
+    if (p?.prevMonth) { pl(p.prevMonth.h, '#475569', 'PMoH', 3, 1, false); pl(p.prevMonth.l, '#475569', 'PMoL', 3, 1, false); }
   }
-  if (state.overlays.fib && a.fib) {
-    for (const l of a.fib.levels) C.fibLines.push(C.candles.createPriceLine({ price: l.price, color: '#a78bfa', lineWidth: 1, lineStyle: 3, axisLabelVisible: false, title: `${(l.r * 100).toFixed(1)}%` }));
-  }
-  if (state.overlays.lines) {
-    for (const l of state.lines[C.sym] || []) C.userLines.push(C.candles.createPriceLine({ price: l.price, color: col.accent, lineWidth: 2, lineStyle: 0, axisLabelVisible: true, title: l.label || (l.alertId ? '🔔' : '') }));
-  }
+  if (deep.ok && O.vp && deep.vp) { pl(deep.vp.poc, '#f59e0b', 'POC', 0, 2); pl(deep.vp.vah, '#f59e0b', 'VAH', 2); pl(deep.vp.val, '#f59e0b', 'VAL', 2); }
+
   C.formSeries.forEach((s) => C.main.removeSeries(s));
   C.formSeries = [];
-  if (state.overlays.forms) {
-    for (const fm of a.formations) for (const ln of fm.lines) {
-      const s = C.main.addLineSeries({ color: fm.dir === 'bull' ? col.up : fm.dir === 'bear' ? col.down : col.fg, lineWidth: 2, lineStyle: 0, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
-      s.setData([{ time: T(bars[ln.i1].t), value: ln.p1 }, { time: T(bars[ln.i2].t), value: ln.p2 }]);
-      C.formSeries.push(s);
-    }
+  if (O.forms) for (const fm of a.formations) for (const ln of fm.lines) {
+    const s = C.main.addLineSeries({ color: fm.dir === 'bull' ? col.up : fm.dir === 'bear' ? col.down : col.fg, lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+    s.setData([{ time: T(bars[ln.i1].t), value: ln.p1 }, { time: T(bars[ln.i2].t), value: ln.p2 }]);
+    C.formSeries.push(s);
   }
 
-  if (!C.fitted && bars.length) {
-    const n = VISIBLE_BARS[C.tf] || 150;
-    C.main.timeScale().setVisibleLogicalRange({ from: Math.max(0, bars.length - n), to: bars.length + 3 });
+  // ---- boxes & bubbles
+  const rects = [], bubbles = [];
+  if (deep.ok) {
+    const px = bars[n - 1].c, dist = (z) => Math.min(Math.abs(z.top - px), Math.abs(z.bottom - px));
+    const shownZones = ['demand', 'supply'].flatMap((t) => deep.zones.filter((z) => z.type === t).sort((x, y) => dist(x) - dist(y)).slice(0, desktop.matches ? 3 : 2));
+    if (O.zones) for (const z of shownZones) rects.push({ i1: z.i, top: z.top, bottom: z.bottom, cls: z.type, alpha: 0.35 + (z.strength / 100) * 0.65, label: desktop.matches ? `${z.type === 'demand' ? 'Demand' : 'Supply'} ${z.strength}` : '', title: `${z.pattern} · ${z.status}${z.tests ? ` (${z.tests} tests)` : ''} · strength ${z.strength}/100` });
+    if (O.ob) for (const o of deep.obs) rects.push({ i1: o.i, top: o.top, bottom: o.bottom, cls: `ob ${o.type}${o.status === 'breaker' ? ' breaker' : ''}`, label: o.status === 'breaker' ? 'Breaker' : 'OB', title: `${o.type} order block (${o.by})${o.status === 'breaker' ? ' — broken, now a breaker' : ''}` });
+    if (O.fvg) for (const g of deep.fvg) rects.push({ i1: g.i, top: g.top, bottom: g.bottom, cls: `fvg ${g.type}`, label: 'FVG', title: `${g.type} fair value gap (unfilled)` });
+    if (O.absorb) for (const e of deep.abs.events) if (e.i >= win) bubbles.push({ i: e.i, price: e.price, cls: e.dir, size: 8 + (e.strength / 100) * 22, title: `Estimated ${e.dir === 'bull' ? 'bullish' : 'bearish'} absorption · ${e.volRatio.toFixed(1)}× volume, ${e.rangeRatio.toFixed(2)}× ATR range · strength ${e.strength} (OHLCV estimate, not order-flow data)` });
+  }
+  C.overlay.set({ rects, bubbles });
+  $('#ov-legend').innerHTML = deep.ok ? [
+    O.zones && `<span><span class="dot" style="background:var(--up)"></span>Demand</span><span><span class="dot" style="background:var(--down)"></span>Supply</span>`,
+    O.absorb && '<span>● bubbles = estimated absorption</span>',
+    O.sweeps && '<span style="color:#eab308">● Sweep</span>',
+    O.struct && '<span style="color:#38bdf8">■ BOS/CHoCH</span>',
+  ].filter(Boolean).join('') : '';
+
+  if (!C.fitted && n) {
+    C.main.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - (VISIBLE_BARS[C.tf] || 150)), to: n + 3 });
     C.fitted = true;
   }
 
   renderHeader(d);
   renderPanels(d);
+  renderSMC(d);
   renderMTF();
+  updateVerdict();
 }
 
 function renderHeader(d) {
   const q = state.quotes[d.symbol];
-  const price = q?.price ?? d.price;
-  $('#q-px').textContent = fmtPx(price);
+  $('#q-px').textContent = fmtPx(q?.price ?? d.price);
   const chg = $('#q-chg');
   chg.className = `chg num ${clsOf(q?.change)}`;
   chg.textContent = q?.change != null ? `${fmtSigned(q.change)} (${fmtPct(q.changePct)}) today` : '';
   $('#q-ext').innerHTML = q?.ext ? `${q.ext.session === 'pre' ? 'Pre-market' : 'After hours'}: <b class="num">${fmtPx(q.ext.price)}</b> <span class="${clsOf(q.ext.change)}">${fmtSigned(q.ext.change)} (${fmtPct(q.ext.changePct)})</span> · ${fmtTime(q.ext.time, d.timezone)}` : '';
-  $('#q-meta').textContent = `${d.name} · ${d.exchange || ''} · ${d.marketOpen ? 'Market open' : 'Market closed'} · as of ${fmtTime(d.marketTime, d.timezone)} · ${d.source}${d.prepost ? ' · incl. extended hours (faded candles)' : ''}`;
+  const vol = q?.volume ? ` · Vol ${fmtBig(q.volume)}` : '';
+  $('#q-meta').textContent = `${d.name} · ${d.exchange || ''} · ${d.marketOpen ? 'Market open' : 'Market closed'}${vol} · as of ${fmtTime(d.marketTime, d.timezone)} · ${d.source}${d.prepost ? ' · incl. extended hours (faded candles)' : ''}`;
 }
 
 function renderPanels(d) {
-  const a = d.analysis, tf = C.tf, bars = d.bars, L = bars.length - 1;
+  const a = d.analysis, tf = C.tf, bars = d.bars, L = bars.length - 1, x = d.deep?.ext;
   $('#summary').innerHTML = `<h2>Summary · ${TF_LABEL[tf]}</h2>${describe(a, { symbol: d.symbol, tfLabel: TF_LABEL[tf] }).map((p) => `<p class="para">${esc(p)}</p>`).join('')}`;
 
   const sd = dirOf(a.score);
   $('#signals').innerHTML = `
-    <h2>Signal · ${TF_LABEL[tf]}</h2>
+    <h2>Momentum score · ${TF_LABEL[tf]}</h2>
     <div class="score">
       <span class="val num ${sd === 'bull' ? 'up' : sd === 'bear' ? 'down' : ''}">${a.score > 0 ? '+' : ''}${a.score}</span>
       <div style="flex:1"><div style="font-weight:650;margin-bottom:8px">${esc(a.label)}</div><div class="meter"><i style="left:${(a.score + 100) / 2}%"></i></div></div>
     </div>
-    <ul class="sig">${a.signals.map((s) => `<li><span class="ic ${dirCls(s.dir)}">${dirIcon(s.dir)}</span><span>${esc(s.text)}</span><span class="w num">${s.w ? (s.w > 0 ? '+' : '') + s.w : ''}</span></li>`).join('') || '<li class="muted">Not enough data</li>'}</ul>`;
+    <ul class="sig">${a.signals.map((s) => `<li><span class="ic ${dirCls(s.dir)}">${dirIcon(s.dir)}</span><span>${esc(s.text)}</span><span class="w num">${s.w ? (s.w > 0 ? '+' : '') + s.w : ''}</span></li>`).join('') || '<li class="muted">Not enough data</li>'}</ul>
+    <p class="note">Directional technical score (−100…+100) used by the scanner. The MarketPilot verdict above adds structure, options, news, fundamentals and risk.</p>`;
 
   const st = a.stats;
   const lv = (arr, cls) => (arr.length ? arr.map((l) => `<span class="${cls} num">${fmtPx(l.price)}</span> <span class="muted small">(${l.touches}×)</span>`).join('<br>') : '<span class="muted">none nearby</span>');
-  const fibNear = a.fib ? a.fib.levels.reduce((b, l) => (Math.abs(l.price - st.price) < Math.abs(b.price - st.price) ? l : b)) : null;
   const hi52 = d.fiftyTwoWeekHigh, lo52 = d.fiftyTwoWeekLow;
+  const v = (arr, dgt = 1) => (arr?.[L] != null ? arr[L].toFixed(dgt) : '—');
   $('#levels').innerHTML = `
-    <h2>Key levels & stats</h2>
+    <h2>Indicators & levels</h2>
     <dl class="kv">
       <dt>Resistance</dt><dd>${lv(a.levels.resistance, 'down')}</dd>
       <dt>Support</dt><dd>${lv(a.levels.support, 'up')}</dd>
-      ${fibNear ? `<dt>Nearest Fibonacci</dt><dd class="num">${(fibNear.r * 100).toFixed(1)}% @ ${fmtPx(fibNear.price)}</dd>` : ''}
-      ${a.formations.length ? `<dt>Formation</dt><dd>${a.formations.map((f) => `<span class="${dirCls(f.dir)}">${esc(f.name)}</span> <span class="muted small">${esc(f.state)}</span>`).join('<br>')}</dd>` : ''}
-      <dt>RSI (14)</dt><dd class="num">${st.rsi != null ? st.rsi.toFixed(1) : '—'}</dd>
+      <dt>RSI · Stoch · StochRSI</dt><dd class="num">${v(a.series.rsi)} · ${v(x?.stochK)} · ${v(x?.srsiK)}</dd>
+      <dt>ADX (+DI/−DI)</dt><dd class="num">${v(x?.adx)} (${v(x?.pdi)}/${v(x?.mdi)})</dd>
+      <dt>MFI · ROC</dt><dd class="num">${v(x?.mfi)} · ${v(x?.roc, 2)}%</dd>
+      <dt>EMA 20/50/100/200</dt><dd class="num small">${[x?.ema20, x?.ema50, x?.ema100, x?.ema200].map((e) => (e?.[L] != null ? fmtPx(e[L]) : '—')).join(' / ')}</dd>
+      <dt>SMA 20/50/100/200</dt><dd class="num small">${[x?.sma20, a.series.sma50, x?.sma100, a.series.sma200].map((e) => (e?.[L] != null ? fmtPx(e[L]) : '—')).join(' / ')}</dd>
       <dt>ATR (14)</dt><dd class="num">${st.atr != null ? `${fmtPx(st.atr)} (${st.atrPct.toFixed(2)}%)` : '—'}</dd>
-      <dt>Volume vs avg</dt><dd class="num">${st.volRatio != null ? st.volRatio.toFixed(2) + '×' : '—'}</dd>
+      <dt>Relative volume</dt><dd class="num">${x?.rvol?.[L] != null ? x.rvol[L].toFixed(2) + '×' : st.volRatio != null ? st.volRatio.toFixed(2) + '×' : '—'}</dd>
+      <dt>Historical vol (20)</dt><dd class="num">${d.deep?.hv != null ? (d.deep.hv * 100).toFixed(1) + '%' : '—'}</dd>
       <dt>Change (${RANGE_LABEL[tf]})</dt><dd class="num ${clsOf(st.change)}">${fmtPct(st.change)}</dd>
       ${hi52 && lo52 ? `<dt>52-week range</dt><dd class="num">${fmtPx(lo52)} – ${fmtPx(hi52)}<div class="range"><i style="left:${Math.min(100, Math.max(0, ((st.price - lo52) / (hi52 - lo52)) * 100))}%"></i></div></dd>` : ''}
     </dl>`;
 
   const evs = a.events.slice(-16).reverse();
-  $('#events').innerHTML = `<h2>Recent patterns · ${TF_LABEL[tf]}</h2>
-    <ul class="sig">${evs.map((e) => `<li title="${esc(PATTERN_INFO[e.name] || '')}"><span class="ic ${dirCls(e.dir)}">${dirIcon(e.dir)}</span><span>${esc(e.name)}${e.i >= L - 1 ? ' <span class="chip sm">new</span>' : ''}</span><span class="w">${tf === '1d' ? fmtDate(e.t) : fmtTime(e.t, d.timezone)}</span></li>`).join('') || '<li class="muted">No patterns detected recently</li>'}</ul>`;
-
+  const when = (t) => (isIntraday(tf) ? fmtTime(t, d.timezone) : fmtDate(t));
+  $('#events').innerHTML = `<h2>Candles & patterns · ${TF_LABEL[tf]}</h2>
+    <ul class="sig">${evs.map((e) => `<li title="${esc(PATTERN_INFO[e.name] || '')}"><span class="ic ${dirCls(e.dir)}">${dirIcon(e.dir)}</span><span>${esc(e.name)}${e.i >= L - 1 ? ' <span class="chip sm">new</span>' : ''}<br><span class="small muted">at ${fmtPx(bars[e.i].c)}${bars[e.i].v && a.series.volAvg[e.i] ? ` · vol ${(bars[e.i].v / a.series.volAvg[e.i]).toFixed(1)}×` : ''}</span></span><span class="w">${when(e.t)}</span></li>`).join('') || '<li class="muted">No patterns detected recently</li>'}</ul>
+    <p class="note">A candlestick pattern alone is not a trade signal — check trend, level and volume (the verdict does this).</p>`;
   renderBacktest(d);
 }
 
+function renderSMC(d) {
+  const el = $('#smc'), deep = d.deep, L = d.bars.length - 1;
+  if (!el || !deep?.ok) return;
+  const when = (i) => (isIntraday(C.tf) ? fmtTime(d.bars[i].t, d.timezone) : fmtDate(d.bars[i].t));
+  const s = deep.sess, p = C.ctx.period, ms = deep.ms;
+  el.innerHTML = `<h2>Price action, zones & liquidity · ${TF_LABEL[C.tf]}</h2>
+    <div class="grid2 tight">
+      <div>
+        <h3>Market structure</h3>
+        <p class="small" style="margin:0 0 6px">Trend: <b class="${ms.state.includes('bull') ? 'up' : ms.state.includes('bear') ? 'down' : ''}">${esc(ms.state)}</b>${ms.zone ? ` · price in <b>${ms.zone}</b> (equilibrium ${fmtPx(ms.range.eq)})` : ''}</p>
+        <ul class="sig">${ms.events.slice(-5).reverse().map((e) => `<li><span class="ic ${dirCls(e.dir)}">${dirIcon(e.dir)}</span><span>${e.name} ${e.dir === 'bull' ? 'up' : 'down'} through ${fmtPx(e.level)}</span><span class="w">${when(e.i)}</span></li>`).join('') || '<li class="muted">No breaks of structure yet</li>'}</ul>
+        <p class="small muted">Last swings: ${ms.swings.slice(-4).map((x) => `${x.label} ${fmtPx(x.p)}`).join(' · ')}</p>
+        <h3>Key levels</h3>
+        <dl class="kv">
+          ${s.pdh != null ? `<dt>Prev. day high / low</dt><dd class="num">${fmtPx(s.pdh)} / ${fmtPx(s.pdl)}</dd>` : ''}
+          ${s.pmh != null ? `<dt>Premarket high / low</dt><dd class="num">${fmtPx(s.pmh)} / ${fmtPx(s.pml)}</dd>` : s.pdh != null ? '<dt>Premarket high / low</dt><dd class="small muted">turn on extended hours in Settings</dd>' : ''}
+          ${s.orb15 ? `<dt>Opening range (15m)</dt><dd class="num">${fmtPx(s.orb15.l)} – ${fmtPx(s.orb15.h)}${d.bars[L].c > s.orb15.h ? ' <span class="up small">above</span>' : d.bars[L].c < s.orb15.l ? ' <span class="down small">below</span>' : ''}</dd>` : ''}
+          ${p?.prevWeek ? `<dt>Prev. week high / low</dt><dd class="num">${fmtPx(p.prevWeek.h)} / ${fmtPx(p.prevWeek.l)}</dd>` : ''}
+          ${p?.prevMonth ? `<dt>Prev. month high / low</dt><dd class="num">${fmtPx(p.prevMonth.h)} / ${fmtPx(p.prevMonth.l)}</dd>` : ''}
+          ${deep.vp ? `<dt>Volume profile</dt><dd class="num small">POC ${fmtPx(deep.vp.poc)} · VAH ${fmtPx(deep.vp.vah)} · VAL ${fmtPx(deep.vp.val)}</dd>` : ''}
+          ${deep.fibExt.length ? `<dt>Fib extensions</dt><dd class="num small">${deep.fibExt.map((f) => `${f.r}: ${fmtPx(f.price)}`).join(' · ')}</dd>` : ''}
+        </dl>
+      </div>
+      <div>
+        <h3>Supply & demand zones</h3>
+        <ul class="sig">${deep.zones.map((z) => `<li><span class="ic ${z.type === 'demand' ? 'up' : 'down'}">■</span><span>${z.type === 'demand' ? 'Demand' : 'Supply'} ${fmtPx(z.bottom)}–${fmtPx(z.top)}<br><span class="small muted">${z.pattern} · ${z.status}${z.tests ? ` ${z.tests}×` : ''}</span></span><span class="w">${z.strength}/100</span></li>`).join('') || '<li class="muted">No active zones</li>'}</ul>
+        <h3>Liquidity sweeps</h3>
+        <ul class="sig">${deep.sweeps.slice(-5).reverse().map((e) => `<li><span class="ic ${dirCls(e.dir)}">${dirIcon(e.dir)}</span><span>${e.status === 'confirmed' ? 'Confirmed' : 'Potential'} ${e.dir === 'bull' ? 'bullish (sell-side swept)' : 'bearish (buy-side swept)'}<br><span class="small muted">${esc(e.kind)} ${fmtPx(e.level)} · ${e.volRatio.toFixed(1)}× vol</span></span><span class="w">${when(e.i)}</span></li>`).join('') || '<li class="muted">No recent sweeps</li>'}</ul>
+        <h3>Absorption <span class="chip sm">estimated</span></h3>
+        <ul class="sig">${deep.abs.events.slice(-4).reverse().map((e) => `<li><span class="ic ${dirCls(e.dir)}">●</span><span>${e.dir === 'bull' ? 'Bullish' : 'Bearish'} at ${fmtPx(e.price)}<br><span class="small muted">${e.volRatio.toFixed(1)}× volume on a ${e.rangeRatio.toFixed(2)}× ATR bar</span></span><span class="w">${e.strength}</span></li>`).join('') || '<li class="muted">None detected recently</li>'}</ul>
+        ${deep.abs.zones.length ? `<p class="small">Repeated absorption near ${deep.abs.zones.map((z) => `<b class="${dirCls(z.dir)}">${fmtPx(z.price)}</b> (${z.count}×)`).join(', ')}</p>` : ''}
+        ${deep.obs.length ? `<h3>Order blocks</h3><p class="small">${deep.obs.map((o) => `<span class="${o.type === 'bullish' ? 'up' : 'down'}">${o.status === 'breaker' ? 'Breaker' : o.type} ${fmtPx(o.bottom)}–${fmtPx(o.top)}</span>`).join(' · ')}</p>` : ''}
+        ${deep.fvg.length ? `<p class="small">Open fair value gaps: ${deep.fvg.map((g) => `<span class="${g.type === 'bullish' ? 'up' : 'down'}">${fmtPx(g.bottom)}–${fmtPx(g.top)}</span>`).join(' · ')}</p>` : ''}
+      </div>
+    </div>
+    <p class="note">Zones, order blocks and absorption are price/volume heuristics from OHLCV bars. They don’t prove institutional activity; true order flow (bid/ask, delta, CVD, icebergs) needs a paid tick-data feed.</p>`;
+}
+
 function renderBacktest(d) {
-  const stats = eventStats(d.bars, d.analysis.events, [5, 10, 20])
-    .map((s) => ({ ...s, f: finalize(s.h[btHorizon]) }))
-    .filter((s) => s.f.n >= 3 && s.dir !== 'neutral')
-    .sort((a, b) => b.f.win - a.f.win);
+  const stats = eventStats(d.bars, d.analysis.events, [5, 10, 20]).map((s) => ({ ...s, f: finalize(s.h[btHorizon]) })).filter((s) => s.f.n >= 3 && s.dir !== 'neutral').sort((a, b) => b.f.win - a.f.win);
   $('#bt').innerHTML = `
     <h2>How patterns played out · ${esc(d.symbol)} ${TF_LABEL[C.tf]}</h2>
     <div class="seg mini" id="bt-h">${[5, 10, 20].map((h) => `<button data-h="${h}" class="${h === btHorizon ? 'active' : ''}">${h} bars later</button>`).join('')}</div>
     ${stats.length ? `<table class="tbl"><thead><tr><th>Pattern</th><th>Times</th><th>Worked</th><th>Avg move</th></tr></thead><tbody>
       ${stats.slice(0, 10).map((s) => `<tr><td><span class="${dirCls(s.dir)}">${dirIcon(s.dir)}</span> ${esc(s.name)}</td><td class="num">${s.f.n}</td><td class="num ${s.f.win >= 55 ? 'up' : s.f.win <= 45 ? 'down' : ''}">${s.f.win.toFixed(0)}%</td><td class="num ${clsOf(s.f.avg)}">${fmtPct(s.f.avg)}</td></tr>`).join('')}
     </tbody></table>` : '<div class="empty">Not enough occurrences in the loaded history.</div>'}
-    <p class="note">“Worked” = price moved in the pattern’s direction ${btHorizon} bars later, over the loaded ${RANGE_LABEL[C.tf]} of history. Small samples are noisy. More in More → Backtest lab.</p>`;
+    <p class="note">“Worked” = price moved in the pattern’s direction ${btHorizon} bars later, over the loaded ${RANGE_LABEL[C.tf]} of history. Small samples are noisy.</p>`;
   $('#bt-h').onclick = (e) => { const b = e.target.closest('[data-h]'); if (b) { btHorizon = +b.dataset.h; renderBacktest(d); } };
 }
 
@@ -320,14 +490,15 @@ function renderMTF() {
   const el = $('#mtf');
   if (!el || !C) return;
   const row = state.scan[C.sym] || {};
-  const scores = TFS.map((t) => row[t]?.label !== 'Not enough data' ? row[t]?.score : null).filter((x) => x != null);
+  const scores = TFS.map((t) => (row[t]?.label !== 'Not enough data' ? row[t]?.score : null)).filter((x) => x != null);
   const avg = scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : null;
-  const agree = scores.length >= 3 && (scores.every((s) => s >= 15) || scores.every((s) => s <= -15));
+  const shortT = ['1m', '3m', '5m', '15m'].map((t) => row[t]?.score).filter((x) => x != null), longT = ['1d', '1w', '1mo'].map((t) => row[t]?.score).filter((x) => x != null);
+  const sAvg = shortT.length ? shortT.reduce((a, b) => a + b, 0) / shortT.length : null, lAvg = longT.length ? longT.reduce((a, b) => a + b, 0) / longT.length : null;
+  const conflict = sAvg != null && lAvg != null && Math.sign(sAvg) !== Math.sign(lAvg) && Math.abs(sAvg) >= 15 && Math.abs(lAvg) >= 15;
+  const agree = scores.length >= 5 && (scores.every((s) => s >= 15) || scores.every((s) => s <= -15));
   el.innerHTML = `<h2>All timeframes</h2>
-    <div class="mtf-row">
-      ${TFS.map((t) => `<button class="toggle ${t === C.tf ? 'on' : ''}" data-mtf="${t}">${TF_LABEL[t]} ${scoreChip(row[t])}</button>`).join('')}
-      <span class="small muted mtf-avg">Avg ${avg == null ? '…' : (avg > 0 ? '+' : '') + avg}${agree ? ` · <b class="${avg > 0 ? 'up' : 'down'}">all timeframes aligned</b>` : ''}</span>
-    </div>`;
+    <div class="mtf-row">${TFS.map((t) => `<button class="toggle ${t === C.tf ? 'on' : ''}" data-mtf="${t}">${TF_LABEL[t]} ${scoreChip(row[t])}</button>`).join('')}</div>
+    <p class="small muted" style="margin:8px 0 12px">Avg ${avg == null ? '…' : (avg > 0 ? '+' : '') + avg}${agree ? ` · <b class="${avg > 0 ? 'up' : 'down'}">all timeframes aligned</b>` : ''}${conflict ? ` · <b class="down">short-term (${sAvg > 0 ? 'up' : 'down'}) conflicts with long-term (${lAvg > 0 ? 'up' : 'down'})</b>` : ''}</p>`;
   el.onclick = (e) => { const b = e.target.closest('[data-mtf]'); if (b) setTf(b.dataset.mtf); };
 }
 
@@ -384,29 +555,25 @@ function renderNotesCard() {
 }
 
 // ---------------------------------------------------------------- profile + news
-async function loadProfile(sym) {
-  let p;
-  try { p = await getProfile(sym); } catch (e) { if (C?.sym === sym) $('#profile').innerHTML = `<h2>Fundamentals</h2><div class="empty">${esc(e.message)}</div>`; return; }
-  if (C?.sym !== sym) return;
-  const s = p.stats || {};
-  const now = Date.now() / 1000;
+function renderProfile(p) {
+  const s = p.stats || {}, now = Date.now() / 1000;
   const next = (p.earnings?.dates || []).filter((t) => t > now - 86400).sort()[0];
   const last = !next ? (p.earnings?.dates || []).filter((t) => t <= now).sort().pop() : null;
   if (next) {
     const days = Math.ceil((next - now) / 86400);
-    if (days <= 14) $('#q-badges').innerHTML = `<span class="chip ${days <= 7 ? 'bear' : ''}" title="Next earnings">Earnings ${days <= 0 ? 'today' : `in ${days}d`}</span>`;
+    if (days <= 14) { C.ctx.earnBadge = `<span class="chip ${days <= 7 ? 'bear' : ''}" title="Next earnings">Earnings ${days <= 0 ? 'today' : `in ${days}d`}</span>`; scheduleVerdict(); }
   }
   const watched = new Set(allSymbols());
   const kv = (k, v) => (v == null || v === '—' ? '' : `<dt>${k}</dt><dd class="num">${v}</dd>`);
   const isFund = !!p.fund;
-  $('#profile').innerHTML = `<h2>${isFund ? 'Fund profile' : 'Fundamentals'}</h2>
+  $('#profile').innerHTML = `<h2>${isFund ? 'Fund profile' : 'Company profile'}</h2>
     <div class="grid2 tight">
       <dl class="kv">
         ${kv('Name', esc(p.name))}
         ${isFund ? kv('Category', esc(p.fund.category || '—')) : kv('Sector', esc([p.sector, p.industry].filter(Boolean).join(' · ') || '—'))}
         ${isFund ? kv('Expense ratio', s.expenseRatio != null ? (s.expenseRatio * 100).toFixed(2) + '%' : null) : kv('Market cap', fmtBig(s.marketCap))}
-        ${isFund ? kv('Total assets', fmtBig(s.totalAssets)) : kv('P/E (ttm / fwd)', `${s.trailingPE?.toFixed(1) ?? '—'} / ${s.forwardPE?.toFixed(1) ?? '—'}`)}
-        ${isFund ? kv('YTD return', s.ytdReturn != null ? fmtPct(s.ytdReturn * 100) : null) : kv('EPS (ttm / fwd)', `${s.epsTrailing?.toFixed(2) ?? '—'} / ${s.epsForward?.toFixed(2) ?? '—'}`)}
+        ${isFund ? kv('Total assets', fmtBig(s.totalAssets)) : kv('Employees', p.employees ? fmtBig(p.employees) : null)}
+        ${isFund ? kv('YTD return', s.ytdReturn != null ? fmtPct(s.ytdReturn * 100) : null) : kv('Country', esc(p.country || ''))}
         ${kv('Beta', s.beta?.toFixed(2))}
         ${kv('Dividend yield', s.dividendYield != null ? (s.dividendYield * 100).toFixed(2) + '%' : null)}
       </dl>
@@ -416,26 +583,28 @@ async function loadProfile(sym) {
         ${kv('Revenue estimate', p.earnings?.revenueAvg ? fmtBig(p.earnings.revenueAvg) : null)}
         ${kv('Ex-dividend', p.exDividendDate ? fmtDate(p.exDividendDate) : null)}
         ${kv('Avg volume', fmtBig(s.avgVolume))}
-        ${kv('Short % float', s.sharesShort != null ? (s.sharesShort * 100).toFixed(2) + '%' : null)}
         ${kv('50 / 200-day avg', s.fiftyDayAvg ? `${fmtPx(s.fiftyDayAvg)} / ${fmtPx(s.twoHundredDayAvg)}` : null)}
       </dl>
     </div>
     ${isFund && p.fund.holdings.length ? `<h3>Top holdings <span class="muted small">(highlighted = on your lists)</span></h3>
       <div class="bars">${p.fund.holdings.map((h) => `<div class="bar-row ${watched.has(h.symbol) ? 'hl' : ''}" data-go="${esc(h.symbol)}"><span class="bar-label"><b>${esc(h.symbol)}</b> <span class="muted small">${esc(h.name)}</span></span><span class="bar"><i style="width:${Math.min(100, (h.weight / p.fund.holdings[0].weight) * 100)}%"></i></span><span class="num small">${(h.weight * 100).toFixed(2)}%</span></div>`).join('')}</div>` : ''}
     ${isFund && p.fund.sectors?.length ? `<h3>Sectors</h3><div class="bars">${p.fund.sectors.slice(0, 6).map((x) => `<div class="bar-row"><span class="bar-label">${esc(x.name.replace(/_/g, ' '))}</span><span class="bar"><i style="width:${x.weight * 100}%"></i></span><span class="num small">${(x.weight * 100).toFixed(1)}%</span></div>`).join('')}</div>` : ''}
-    ${p.summary ? `<details><summary>About ${esc(p.name)}</summary><p class="para small">${esc(p.summary)}</p>${p.website ? `<a href="${esc(p.website)}" target="_blank" rel="noopener noreferrer" class="small">${esc(p.website)}</a>` : ''}</details>` : ''}`;
+    ${p.summary ? `<details><summary>About ${esc(p.name)}</summary><p class="para small">${esc(p.summary)}</p>${p.website ? `<a href="${safeUrl(p.website)}" target="_blank" rel="noopener noreferrer" class="small">${esc(p.website)}</a>` : ''}</details>` : ''}`;
   $('#profile').onclick = (e) => { const r = e.target.closest('[data-go]'); if (r) nav.go('chart', { symbol: r.dataset.go }); };
 }
 
-async function loadNews(sym) {
-  let items;
-  try { items = await getNews(sym); } catch (e) { if (C?.sym === sym) $('#news').innerHTML = `<h2>News</h2><div class="empty">${esc(e.message)}</div>`; return; }
-  if (C?.sym !== sym) return;
-  $('#news').innerHTML = `<h2>News</h2>${items.length ? items.map((n) => `
-    <a class="news-item" href="${esc(n.link)}" target="_blank" rel="noopener noreferrer">
-      ${n.thumb ? `<img src="${esc(n.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer" />` : '<span class="thumb-ph"></span>'}
-      <span class="grow"><span class="news-title">${esc(n.title)}</span><span class="small muted">${esc(n.publisher)} · ${ago(n.time)}</span></span>
-    </a>`).join('') : '<div class="empty">No recent headlines.</div>'}`;
+function renderNews(items) {
+  const now = Date.now() / 1000;
+  $('#news').innerHTML = `<h2>News & sentiment</h2>${items.length ? items.map((n) => {
+    const c = classifyHeadline(n, now);
+    return `<a class="news-item" href="${safeUrl(n.link)}" target="_blank" rel="noopener noreferrer">
+      ${n.thumb ? `<img src="${safeUrl(n.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer" />` : '<span class="thumb-ph"></span>'}
+      <span class="grow"><span class="news-title">${esc(n.title)}</span>
+      <span class="small muted">${esc(n.publisher)} · ${ago(n.time)}</span>
+      <span class="news-tags"><span class="chip sm ${c.sentiment === 'bullish' ? 'bull' : c.sentiment === 'bearish' ? 'bear' : ''}">${c.sentiment}</span>${c.impact !== 'low' ? `<span class="chip sm">${c.impact} impact</span>` : ''}${c.urgency === 'breaking' ? '<span class="chip sm bear">breaking</span>' : ''}${c.rumor ? '<span class="chip sm">unconfirmed / rumor wording</span>' : ''}</span></span>
+    </a>`;
+  }).join('') : '<div class="empty">No recent headlines.</div>'}
+  <p class="note">Sentiment, impact and urgency come from a keyword classifier on headlines only — read the article before acting.</p>`;
 }
 
 export const chartSymbol = () => C?.sym;

@@ -8,13 +8,19 @@ import chart from './api/chart.js';
 import quotes from './api/quotes.js';
 import search from './api/search.js';
 import profile from './api/profile.js';
+import options from './api/options.js';
+import research from './api/research.js';
+import screener from './api/screener.js';
+import macro from './api/macro.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
-const routes = { '/api/chart': chart, '/api/quotes': quotes, '/api/search': search, '/api/profile': profile };
+const routes = { '/api/chart': chart, '/api/quotes': quotes, '/api/search': search, '/api/profile': profile, '/api/options': options, '/api/research': research, '/api/screener': screener, '/api/macro': macro };
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml' };
 const PORT = Number(process.env.PORT) || 3000;
+const SECURITY = JSON.parse(await readFile(new URL('./vercel.json', import.meta.url), 'utf8')).headers[0].headers;
 
 http.createServer(async (req, res) => {
+  for (const h of SECURITY) if (h.key !== 'Strict-Transport-Security') res.setHeader(h.key, h.value.replace('; upgrade-insecure-requests', ''));
   const url = new URL(req.url, 'http://localhost');
   const handler = routes[url.pathname];
   if (handler) {
@@ -26,7 +32,7 @@ http.createServer(async (req, res) => {
   }
   const rel = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname).replace(/^\/+/, '');
   const file = path.join(root, rel);
-  if (!file.startsWith(root)) { res.statusCode = 403; return res.end(); }
+  if (file !== root && !file.startsWith(root + path.sep)) { res.statusCode = 403; return res.end(); }
   try {
     const body = await readFile(file);
     res.setHeader('Content-Type', types[path.extname(file)] || 'application/octet-stream');

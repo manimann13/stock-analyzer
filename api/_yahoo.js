@@ -1,13 +1,20 @@
 // Shared helpers for Yahoo Finance's free endpoints (no API key needed).
 // Unofficial source: data may be delayed and the endpoints can change without notice.
 
+// group = minutes per resampled bar (Yahoo has no native 3m or 4h bars).
 export const INTERVALS = {
   '1m': { interval: '1m', range: '5d' },
+  '3m': { interval: '1m', range: '5d', group: 3 },
   '5m': { interval: '5m', range: '1mo' },
   '15m': { interval: '15m', range: '1mo' },
+  '30m': { interval: '30m', range: '1mo' },
   '1h': { interval: '60m', range: '6mo' },
+  '4h': { interval: '60m', range: '2y', group: 240 },
   '1d': { interval: '1d', range: '2y' },
+  '1w': { interval: '1wk', range: '10y' },
+  '1mo': { interval: '1mo', range: 'max' },
 };
+export const INTRADAY = new Set(['1m', '3m', '5m', '15m', '30m', '1h', '4h']);
 export const LONG_RANGES = ['5y', '10y']; // 'max' silently returns monthly bars // allowed overrides for daily history
 
 const UA = 'Mozilla/5.0'; // a full browser UA string gets 429'd without cookies
@@ -98,20 +105,47 @@ async function getCrumb(force) {
   return crumbCache;
 }
 
-export async function quoteSummary(symbol, modules) {
+// Runs an authenticated (cookie + crumb) GET; build(crumb) returns the URL. Retries once with a fresh crumb.
+export async function authedGet(build) {
   for (let attempt = 0; attempt < 2; attempt++) {
     const { cookie, crumb } = await getCrumb(attempt > 0);
-    const { r, j } = await getJson(
-      `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(symbol)}?modules=${modules.join(',')}&crumb=${encodeURIComponent(crumb)}`,
-      { Cookie: cookie },
-    );
+    const { r, j } = await getJson(build(encodeURIComponent(crumb)), { Cookie: cookie });
     if (r.status === 401 || j?.finance?.error?.code === 'Unauthorized') continue;
-    const res = j?.quoteSummary?.result?.[0];
-    if (res) return res;
-    throw new HttpError(r.status === 404 ? 404 : 502, j?.quoteSummary?.error?.description || `No profile for ${symbol}`);
+    return { r, j };
   }
   throw new HttpError(502, 'Data source refused the request');
 }
+
+export async function quoteSummary(symbol, modules) {
+  const { r, j } = await authedGet((c) => `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(symbol)}?modules=${modules.join(',')}&crumb=${c}`);
+  const res = j?.quoteSummary?.result?.[0];
+  if (res) return res;
+  throw new HttpError(r.status === 404 ? 404 : 502, j?.quoteSummary?.error?.description || `No data for ${symbol}`);
+}
+
+// Aggregate bars into N-minute buckets aligned to the 9:30 exchange-local open.
+export function resample(bars, minutes, gmtoffset = 0) {
+  const out = [];
+  let cur = null, key = null;
+  for (const b of bars) {
+    const local = b.t + gmtoffset;
+    const day = Math.floor(local / 86400);
+    const mins = Math.floor((local - day * 86400) / 60) - 570;
+    const k = `${day}|${Math.floor(mins / minutes)}`;
+    if (k !== key) {
+      if (cur) out.push(cur);
+      key = k; cur = { ...b };
+    } else {
+      cur.h = Math.max(cur.h, b.h); cur.l = Math.min(cur.l, b.l); cur.c = b.c; cur.v += b.v;
+      if (cur.x && !b.x) delete cur.x;
+    }
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+const raw = (x) => (x && typeof x === 'object' ? x.raw ?? null : x ?? null);
+export { raw };
 
 export async function search(q, quotesCount = 8, newsCount = 0) {
   const { r, j } = await getJson(`https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(q)}&quotesCount=${quotesCount}&newsCount=${newsCount}&enableFuzzyQuery=false`);

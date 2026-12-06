@@ -1,7 +1,9 @@
 // App-shell cache. API calls always go to the network (live data is never served stale from here).
-const VERSION = 'v2';
+const VERSION = 'v3';
 const SHELL = ['./', 'index.html', 'styles.css', 'js/app.js', 'js/core.js', 'js/charts.js', 'js/indicators.js', 'js/backtest.js',
   'js/views/watchlist.js', 'js/views/chart.js', 'js/views/scanner.js', 'js/views/alerts.js', 'js/views/portfolio.js', 'js/views/more.js',
+  'js/views/market.js', 'js/views/report.js', 'js/views/paper.js', 'js/views/more-pages.js', 'js/ta-extra.js', 'js/structure.js', 'js/deep.js',
+  'js/scalper.js', 'js/signal.js', 'js/options-math.js', 'js/news-sentiment.js', 'js/overlay.js',
   'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-180.png'];
 
 self.addEventListener('install', (e) => {

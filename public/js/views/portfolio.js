@@ -1,6 +1,7 @@
 import {
   $, esc, state, save, nav, PALETTE, SYM_RE, fmtPx, fmtPct, fmtMoney, clsOf, loadQuotes, getProfile, pool, toast, uid, drawDonut, allSymbols, getJSON,
 } from '../core.js';
+import { renderPaper, renderRisk } from './paper.js';
 
 // Average-cost accounting. Lots are buys or sells: {id, symbol, side:'buy'|'sell', shares, price, date}
 export function positions() {
@@ -77,10 +78,16 @@ export function renderPortfolio(el) {
       <div class="card" id="alloc"><h2>Allocation vs target</h2></div>
       <div class="card" id="lookthrough"><h2>What you really own</h2><div class="empty">Loading ETF holdings…</div></div>
     </div>
+    <div class="grid2">
+      <div class="card" id="risk-card"></div>
+      <div class="card" id="paper-card"></div>
+    </div>
     <p class="note">Values use the latest regular-session price. Targets are your own numbers; the app only shows the difference. Not financial advice.</p>`;
 
   renderAlloc(usd, total, cash);
   renderLookThrough(usd, cash);
+  renderRisk($('#risk-card', el), pos);
+  renderPaper($('#paper-card', el));
 
   const f = $('#pf', el);
   f.onsubmit = async (e) => {
@@ -110,6 +117,7 @@ export function renderPortfolio(el) {
   };
   $('#save-cash', el).onclick = () => { state.portfolio.cash = parseFloat(f.cash.value) || 0; save(); renderPortfolio(el); };
   el.onclick = (e) => {
+    if (e.target.closest('#paper-card, #risk-card')) return;
     const del = e.target.closest('[data-del-lot]');
     if (del) {
       if (!confirm('Delete this trade?')) return;
@@ -121,6 +129,7 @@ export function renderPortfolio(el) {
     if (row) { expanded = expanded === row.dataset.expand ? null : row.dataset.expand; renderPortfolio(el); }
   };
   el.oninput = (e) => {
+    if (e.target.closest('#risk-card')) return;
     const t = e.target.closest('[data-target]');
     if (!t) return;
     const v = parseFloat(t.value);
