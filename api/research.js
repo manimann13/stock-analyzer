@@ -1,4 +1,4 @@
-import { cleanSymbol, quoteSummary, raw, sendError, HttpError } from './_yahoo.js';
+import { cleanSymbol, quoteSummary, raw, sendError, HttpError, guard } from './_yahoo.js';
 
 // GET /api/research?symbol=NVDA
 // Analyst ratings & price targets, extended fundamentals, insiders, institutions, short interest, earnings surprises.
@@ -10,6 +10,7 @@ const MODULES = [
 ];
 
 export default async function handler(req, res) {
+  if (guard(req, res)) return;
   try {
     const symbol = cleanSymbol(req.query.symbol);
     if (!symbol) throw new HttpError(400, 'Invalid symbol');

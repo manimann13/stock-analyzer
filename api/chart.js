@@ -1,9 +1,10 @@
-import { INTERVALS, INTRADAY, LONG_RANGES, cleanSymbol, fetchChart, toBars, resample, marketOpen, sendError, HttpError } from './_yahoo.js';
+import { INTERVALS, INTRADAY, LONG_RANGES, cleanSymbol, fetchChart, toBars, resample, marketOpen, sendError, HttpError, guard } from './_yahoo.js';
 
 // GET /api/chart?symbol=NVDA&interval=1m|3m|5m|15m|30m|1h|4h|1d|1w|1mo[&prepost=1][&range=5y|10y]
 //   prepost=1  include pre-market / after-hours bars (intraday only; flagged with x:1)
 //   range      daily only: 5y | 10y (for long backtests)
 export default async function handler(req, res) {
+  if (guard(req, res)) return;
   try {
     const symbol = cleanSymbol(req.query.symbol);
     const tf = INTERVALS[req.query.interval] ? req.query.interval : null;

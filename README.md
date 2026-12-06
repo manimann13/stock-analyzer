@@ -73,7 +73,7 @@ flowchart LR
 - **The risk manager can say no.** Poor R:R, illiquid names, stale quotes and low data coverage force WAIT. A test asserts the veto.
 - **Realistic backtests.** Costs and slippage are charged per side, stop-first fills apply when a bar hits both stop and target, the out-of-sample split uses fixed (unoptimized) rules, and results are benchmarked against buy-and-hold.
 - **Mobile-first, but a real desktop app too.** Safe-area insets, a bottom tab bar, and charts that don't hijack page scroll. At ≥900 px it switches to a sidebar layout. Dark and light modes are supported.
-- **Security.** A strict Content-Security-Policy, clickjacking, MIME-sniffing and HSTS headers, Subresource Integrity on the only third-party script, and http(s)-only links from remote data. Every API parameter is whitelisted or clamped, all text is HTML-escaped, and backup imports are type-checked. There are no secrets in the repo, and no brokerage integration or order execution exists.
+- **Security.** A strict Content-Security-Policy, clickjacking, MIME-sniffing and HSTS headers, Subresource Integrity on the only third-party script, and http(s)-only links from remote data. The `/api` endpoints only answer the app's own pages and are rate-limited per visitor. Every API parameter is whitelisted or clamped, all text is HTML-escaped, and backup imports are type-checked. There are no secrets in the repo, and no brokerage integration or order execution exists.
 
 ## Run it locally
 

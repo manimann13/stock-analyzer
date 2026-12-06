@@ -1,10 +1,11 @@
-import { cleanSymbol, quoteSummary, sendError, HttpError } from './_yahoo.js';
+import { cleanSymbol, quoteSummary, sendError, HttpError, guard } from './_yahoo.js';
 
 // GET /api/profile?symbol=NVDA → company / fund profile, key stats, next earnings, ETF holdings
 const raw = (x) => (x && typeof x === 'object' ? x.raw ?? null : x ?? null);
 const ts = (x) => (raw(x) != null ? raw(x) : null);
 
 export default async function handler(req, res) {
+  if (guard(req, res)) return;
   try {
     const symbol = cleanSymbol(req.query.symbol);
     if (!symbol) throw new HttpError(400, 'Invalid symbol');

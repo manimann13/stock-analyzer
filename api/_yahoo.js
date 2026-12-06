@@ -157,3 +157,27 @@ export function sendError(res, e) {
   const status = e instanceof HttpError ? e.status : 502;
   res.status(status).json({ error: e.message || 'Unexpected error' });
 }
+
+// ---- access guard: only answer the app's own pages, with a light per-visitor rate limit ----
+// Browsers mark same-site requests (Sec-Fetch-Site) and send a Referer/Origin we can compare to our own host.
+// Scripts can fake these headers, so this stops casual reuse and hot-linking — it is not authentication.
+const hits = new Map(); // per warm serverless instance: ip -> { n, reset }
+const LIMIT = 600, WINDOW = 60e3; // requests per minute per IP (breadth + market scan together use ~200)
+
+const hostOf = (u) => { try { return new URL(u).host; } catch { return null; } };
+
+export function guard(req, res) {
+  const h = req.headers;
+  if (!h) return false; // direct in-process call (tests)
+  const host = h['x-forwarded-host'] || h.host;
+  const site = h['sec-fetch-site'];
+  const fromUs = site === 'same-origin' || (site == null && (hostOf(h.origin) === host || hostOf(h.referer) === host));
+  if (!fromUs) { res.status(403).json({ error: 'This endpoint only serves the MarketPilot app.' }); return true; }
+  const ip = String(h['x-forwarded-for'] || h['x-real-ip'] || req.socket?.remoteAddress || 'unknown').split(',')[0].trim();
+  const now = Date.now();
+  let e = hits.get(ip);
+  if (!e || now > e.reset) { e = { n: 0, reset: now + WINDOW }; hits.set(ip, e); }
+  if (++e.n > LIMIT) { res.setHeader('Retry-After', String(Math.ceil((e.reset - now) / 1000))); res.status(429).json({ error: 'Too many requests — slow down for a minute.' }); return true; }
+  if (hits.size > 5000) for (const [k, v] of hits) if (now > v.reset) hits.delete(k);
+  return false;
+}

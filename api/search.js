@@ -1,8 +1,9 @@
-import { search, sendError, HttpError } from './_yahoo.js';
+import { search, sendError, HttpError, guard } from './_yahoo.js';
 
 // GET /api/search?q=anthropic            → matching tickers (by symbol or company name)
 // GET /api/search?q=NVDA&news=12&quotes=0 → recent headlines
 export default async function handler(req, res) {
+  if (guard(req, res)) return;
   try {
     const q = String(req.query.q || '').trim().slice(0, 60);
     if (!q) throw new HttpError(400, 'Provide ?q=');

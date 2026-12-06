@@ -1,4 +1,4 @@
-import { authedGet, raw, sendError, HttpError } from './_yahoo.js';
+import { authedGet, raw, sendError, HttpError, guard } from './_yahoo.js';
 
 // GET /api/screener?ids=day_gainers,most_actives&count=25
 // Yahoo's predefined market-wide screens (US). Delayed quotes.
@@ -32,6 +32,7 @@ const pick = (q) => ({
 });
 
 export default async function handler(req, res) {
+  if (guard(req, res)) return;
   try {
     const ids = String(req.query.ids || 'day_gainers').split(',').filter((x) => SCREENS[x]).slice(0, 9);
     if (!ids.length) throw new HttpError(400, `ids must be from: ${Object.keys(SCREENS).join(', ')}`);

@@ -1,4 +1,4 @@
-import { cleanSymbol, authedGet, sendError, HttpError } from './_yahoo.js';
+import { cleanSymbol, authedGet, sendError, HttpError, guard } from './_yahoo.js';
 
 // GET /api/options?symbol=NVDA[&date=<expiration epoch>]
 // Options chain for one expiration (nearest by default). Free Yahoo data: delayed, end-of-trade snapshots.
@@ -8,6 +8,7 @@ const compact = (o) => ({
 });
 
 export default async function handler(req, res) {
+  if (guard(req, res)) return;
   try {
     const symbol = cleanSymbol(req.query.symbol);
     if (!symbol) throw new HttpError(400, 'Invalid symbol');

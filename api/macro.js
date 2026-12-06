@@ -1,4 +1,4 @@
-import { sendError, HttpError } from './_yahoo.js';
+import { sendError, HttpError, guard } from './_yahoo.js';
 
 // GET /api/macro → key US macro series from FRED's public CSV download (no API key needed).
 // Values are the latest *published* observations; most series are monthly and revised after release.
@@ -48,6 +48,7 @@ function summarize(id, rows) {
 }
 
 export default async function handler(req, res) {
+  if (guard(req, res)) return;
   try {
     const out = {};
     await Promise.all(Object.keys(SERIES).map(async (id) => {

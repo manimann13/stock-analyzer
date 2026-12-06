@@ -1,8 +1,9 @@
-import { cleanSymbol, fetchChart, marketOpen, sessionOf, toBars, sendError, HttpError } from './_yahoo.js';
+import { cleanSymbol, fetchChart, marketOpen, sessionOf, toBars, sendError, HttpError, guard } from './_yahoo.js';
 
 // GET /api/quotes?symbols=NVDA,MSFT
 // Latest regular-session price, day change, intraday sparkline, and pre/after-hours price when trading.
 export default async function handler(req, res) {
+  if (guard(req, res)) return;
   try {
     const symbols = [...new Set(String(req.query.symbols || '').split(',').map(cleanSymbol).filter(Boolean))].slice(0, 60);
     if (!symbols.length) throw new HttpError(400, 'Provide ?symbols=A,B,C');
