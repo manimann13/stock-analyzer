@@ -1,4 +1,5 @@
 // Stock-report cards: MarketPilot verdict, Pro Scalper ticket, options, analyst/insider/institutional research.
+import { info } from '../help.js';
 import { $, esc, state, save, fmtPx, fmtPct, fmtBig, fmtMoney, fmtDate, ago, clsOf, dirCls, dirIcon, toast, uid, copyText, TF_LABEL, isIntraday, nav } from '../core.js';
 
 const sigCls = (s) => (s?.includes('BUY') ? 'buy' : s?.includes('SELL') ? 'sell' : 'wait');
@@ -11,12 +12,12 @@ export function renderVerdict(el, { tf, ev, hz, loading }) {
   if (!ev) { el.innerHTML = '<h2>MarketPilot verdict</h2><div class="empty">Analyzing…</div>'; return; }
   const dir = ev.direction === 'bull' ? 'bullish' : ev.direction === 'bear' ? 'bearish' : 'none';
   el.innerHTML = `
-    <h2>MarketPilot verdict · ${TF_LABEL[tf]}</h2>
+    <h2>MarketPilot verdict · ${TF_LABEL[tf]} ${info('verdict')}</h2>
     <div class="verdict">
       ${sigBadge(ev.signal)}
       <div class="verdict-meta">
         <div><b class="num">${ev.quality}</b><span class="muted">/100 setup quality</span></div>
-        <div class="small muted">Direction <b class="${dirCls(ev.direction)}">${dir}</b> · Confidence <b>${ev.confidence}</b> · Data coverage <b>${Math.round(ev.coverage * 100)}%</b>${loading ? ' · <i>loading options/news/fundamentals…</i>' : ''}</div>
+        <div class="small muted">Direction <b class="${dirCls(ev.direction)}">${dir}</b> · Confidence <b>${ev.confidence}</b> · Data coverage <b>${Math.round(ev.coverage * 100)}%</b> ${info('coverage')}${loading ? ' · <i>loading options/news/fundamentals…</i>' : ''}</div>
       </div>
     </div>
     ${ev.why ? `<p class="small muted" style="margin:6px 0 0">${esc(ev.why)}.</p>` : ''}
@@ -27,12 +28,12 @@ export function renderVerdict(el, { tf, ev, hz, loading }) {
         <span class="bar"><i class="${lean > 0.1 ? 'bull' : lean < -0.1 ? 'bear' : ''}" style="width:${c.available ? (c.points / c.weight) * 100 : 0}%"></i></span>
         <span class="num small">${c.available ? `${c.points.toFixed(1)}/${c.weight}` : 'n/a'}</span></div>`;
     }).join('')}</div>
-    ${hz?.length ? `<h3>By trading style</h3><div class="hz">${hz.map((h) => `<div class="hz-item"><span class="small muted">${h.name}</span><b class="${h.view.startsWith('bull') ? 'up' : h.view.startsWith('bear') ? 'down' : ''}">${esc(h.view)}</b><span class="small muted">${h.tfs.map((t) => TF_LABEL[t]).join('/')}${h.avg != null ? ` · ${h.avg > 0 ? '+' : ''}${h.avg}` : ''}</span></div>`).join('')}</div>` : ''}
+    ${hz?.length ? `<h3>By trading style ${info('mtf')}</h3><div class="hz">${hz.map((h) => `<div class="hz-item"><span class="small muted">${h.name}</span><b class="${h.view.startsWith('bull') ? 'up' : h.view.startsWith('bear') ? 'down' : ''}">${esc(h.view)}</b><span class="small muted">${h.tfs.map((t) => TF_LABEL[t]).join('/')}${h.avg != null ? ` · ${h.avg > 0 ? '+' : ''}${h.avg}` : ''}</span></div>`).join('')}</div>` : ''}
     <div class="grid2 tight" style="margin-top:10px">
       <div><h3 class="up">Bull case</h3><ul class="sig">${ev.bullCase.map((e) => `<li><span class="ic up">▲</span><span>${esc(e.text)}</span></li>`).join('') || '<li class="muted">Little bullish evidence</li>'}</ul></div>
       <div><h3 class="down">Bear case</h3><ul class="sig">${ev.bearCase.map((e) => `<li><span class="ic down">▼</span><span>${esc(e.text)}</span></li>`).join('') || '<li class="muted">Little bearish evidence</li>'}</ul></div>
     </div>
-    <h3>Risk manager</h3>
+    <h3>Risk manager ${info('risk')}</h3>
     <ul class="sig">${ev.vetoes.map((v) => `<li><span class="ic down">✕</span><span><b>Veto:</b> ${esc(v)}</span></li>`).join('')}${ev.warnings.map((w) => `<li><span class="ic muted">!</span><span>${esc(w)}</span></li>`).join('')}</ul>
     <details><summary>Analyst panel (${ev.agents.length} rule-based agents)</summary>
       ${ev.agents.map((a) => `<div class="agent"><b>${esc(a.name)}</b><p class="para small">${esc(a.text)}</p></div>`).join('')}
@@ -76,7 +77,7 @@ export function renderScalper(el, { sym, tf, sc }) {
   const ps = positionSize(sc);
   const long = sc.side === 'bull';
   el.innerHTML = `
-    <h2>Pro Scalper · ${TF_LABEL[tf]}</h2>
+    <h2>Pro Scalper · ${TF_LABEL[tf]} ${info('scalper')}</h2>
     <div class="verdict">${sigBadge(sc.signal)}<div class="verdict-meta"><div><b class="num">${sc.strength}</b><span class="muted">/100 strength</span></div>
       <div class="small muted">${long ? 'Long' : 'Short'} side · bullish ${sc.counts.bull}/6 vs bearish ${sc.counts.bear}/6 core checks</div></div></div>
     <ul class="checks">${sc.checks.map((c) => `<li class="${c.pass ? 'pass' : 'fail'}"><span>${c.pass ? '✓' : '✗'}</span>${esc(c.label)}${c.core ? '' : ' <i class="muted small">(bonus)</i>'}</li>`).join('')}</ul>
@@ -84,12 +85,12 @@ export function renderScalper(el, { sym, tf, sc }) {
     ${sc.hypothetical ? '<p class="small muted">Levels below are hypothetical — shown for planning, not an active setup.</p>' : ''}
     <dl class="kv levels-kv">
       <dt>Entry range</dt><dd class="num">${fmtPx(sc.entry[0])} – ${fmtPx(sc.entry[1])}</dd>
-      <dt>Stop-loss</dt><dd class="num down">${fmtPx(sc.stop)} <span class="muted small">(${fmtPx(sc.risk)} risk/share)</span></dd>
+      <dt>Stop-loss ${info('stop')}</dt><dd class="num down">${fmtPx(sc.stop)} <span class="muted small">(${fmtPx(sc.risk)} risk/share)</span></dd>
       <dt>Take profit 1</dt><dd class="num up">${fmtPx(sc.tps[0])}</dd>
       <dt>Take profit 2</dt><dd class="num up">${fmtPx(sc.tps[1])}</dd>
       <dt>Take profit 3</dt><dd class="num up">${fmtPx(sc.tps[2])}</dd>
       <dt>Trailing stop</dt><dd class="num">${fmtPx(sc.trailDist)} <span class="muted small">(2× ATR)</span></dd>
-      <dt>Risk : reward</dt><dd class="num ${sc.rr >= state.risk.minRR ? 'up' : 'down'}">1 : ${sc.rr.toFixed(2)} <span class="muted small">to TP2</span></dd>
+      <dt>Risk : reward ${info('rr')}</dt><dd class="num ${sc.rr >= state.risk.minRR ? 'up' : 'down'}">1 : ${sc.rr.toFixed(2)} <span class="muted small">to TP2</span></dd>
       <dt>Invalidation</dt><dd class="small">${esc(sc.invalidation)}</dd>
       ${ps ? `<dt>Position size</dt><dd class="num">${ps.qty} sh · ${fmtMoney(ps.cost)} <span class="muted small">(${ps.pctAccount.toFixed(0)}% of account, risk ${fmtMoney(ps.riskDollars)})</span></dd>` : ''}
     </dl>
@@ -139,7 +140,7 @@ export function renderOptionsCard(el, { sym, chain, oa, hv, error, onExpiry }) {
   const maxOI = Math.max(1, ...ladder.map((r) => Math.max(r.coi, r.poi)));
   const maxG = Math.max(1, ...ladder.map((r) => Math.abs(r.gex)));
   el.innerHTML = `
-    <h2>Options · ${esc(sym)}</h2>
+    <h2>Options · ${esc(sym)} ${info('options')}</h2>
     <div class="toolbar"><label class="small muted">Expiration <select id="opt-exp">${chain.expirations.map((e) => `<option value="${e}" ${e === chain.expiration ? 'selected' : ''}>${new Date(e * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: '2-digit', timeZone: 'UTC' })}</option>`).join('')}</select></label>
       <span class="small muted">${oa.days.toFixed(1)} days · data as of ${chain.quoteTime ? new Date(chain.quoteTime * 1000).toLocaleString() : '—'} (delayed)</span></div>
     ${cpBar(oa.callVol, oa.putVol, 'Volume (this expiration)')}
@@ -147,11 +148,11 @@ export function renderOptionsCard(el, { sym, chain, oa, hv, error, onExpiry }) {
     <dl class="kv two">
       <dt>Put/call volume</dt><dd class="num">${oa.pcVol?.toFixed(2) ?? '—'}</dd>
       <dt>Put/call open interest</dt><dd class="num">${oa.pcOI?.toFixed(2) ?? '—'}</dd>
-      <dt>ATM implied vol</dt><dd class="num">${pctOf(oa.atmIV)}</dd>
+      <dt>ATM implied vol ${info('iv')}</dt><dd class="num">${pctOf(oa.atmIV)}</dd>
       <dt>Historical vol (20)</dt><dd class="num">${pctOf(hv)}</dd>
       <dt>Expected move</dt><dd class="num">±${fmtPx(oa.expectedMove)} <span class="muted small">(±${S ? ((oa.expectedMove / S) * 100).toFixed(1) : '—'}%)</span></dd>
-      <dt>Max pain</dt><dd class="num">${fmtPx(oa.maxPain)} <span class="muted small">(${S ? fmtPct((oa.maxPain / S - 1) * 100, 1) : ''})</span></dd>
-      <dt>Gamma exposure (est.)</dt><dd class="num ${oa.totalGex >= 0 ? 'up' : 'down'}">${oa.totalGex >= 0 ? '+' : '−'}$${fmtBig(Math.abs(oa.totalGex))} / 1% move</dd>
+      <dt>Max pain ${info('maxpain')}</dt><dd class="num">${fmtPx(oa.maxPain)} <span class="muted small">(${S ? fmtPct((oa.maxPain / S - 1) * 100, 1) : ''})</span></dd>
+      <dt>Gamma exposure (est.) ${info('gex')}</dt><dd class="num ${oa.totalGex >= 0 ? 'up' : 'down'}">${oa.totalGex >= 0 ? '+' : '−'}$${fmtBig(Math.abs(oa.totalGex))} / 1% move</dd>
       <dt>Put − call skew</dt><dd class="num">${oa.skew != null ? `${(oa.skew * 100).toFixed(1)} vol pts` : '—'}</dd>
       <dt>IV rank / percentile</dt><dd class="small muted">needs stored IV history (database — not set up)</dd>
     </dl>
@@ -181,7 +182,7 @@ export function renderResearchCard(el, r, price, error) {
   const squeeze = sh.pctFloat != null && sh.pctFloat > 0.15 && (sh.daysToCover ?? 0) > 5;
   const flag = (cond, good) => (cond == null ? '' : cond ? `<span class="chip sm ${good ? 'bull' : 'bear'}">${good ? 'strong' : 'weak'}</span>` : '');
   el.innerHTML = `
-    <h2>Analysts & ownership</h2>
+    <h2>Analysts & ownership ${info('analysts')}</h2>
     ${a.count ? `<div class="grid2 tight">
       <div><h3>Consensus (${a.count} analysts)</h3>
         <div class="rec-bar">${seg(t?.strongBuy, 'sb')}${seg(t?.buy, 'b')}${seg(t?.hold, 'h')}${seg(t?.sell, 's')}${seg(t?.strongSell, 'ss')}</div>
@@ -194,7 +195,7 @@ export function renderResearchCard(el, r, price, error) {
         <td class="small"><b>${esc(x.firm)}</b><br>${act(x)} · ${x.from && x.from !== x.to ? `${esc(x.from)} → ` : ''}${esc(x.to || '')}</td>
         <td class="num small nowrap">${x.pt ? `${x.priorPt ? `${fmtPx(x.priorPt, 0)} → ` : ''}<b class="${x.priorPt ? clsOf(x.pt - x.priorPt) : ''}">${fmtPx(x.pt, 0)}</b>` : '—'}</td></tr>`).join('')}</tbody></table></div>` : ''}
     <div class="grid2 tight">
-      <div><h3>Short interest</h3><dl class="kv">
+      <div><h3>Short interest ${info('short')}</h3><dl class="kv">
         <dt>% of float short</dt><dd class="num">${pctOf(sh.pctFloat)}</dd>
         <dt>Days to cover</dt><dd class="num">${sh.daysToCover?.toFixed(1) ?? '—'}</dd>
         <dt>Shares short</dt><dd class="num">${fmtBig(sh.shares)} ${sh.priorShares ? `<span class="small ${clsOf(sh.shares - sh.priorShares)}">${fmtPct((sh.shares / sh.priorShares - 1) * 100, 1)} m/m</span>` : ''}</dd>

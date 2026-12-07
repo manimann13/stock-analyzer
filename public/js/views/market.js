@@ -1,6 +1,7 @@
 // Market overview: indices, ETFs, rates & commodities, sector rotation, breadth, mood composite, movers.
 import { $, esc, state, save, nav, fmtPx, fmtPct, fmtBig, clsOf, getQuotesFor, getChart, getScreeners, getOptions, getMacro, pool, drawSpark, tickers, marketSession } from '../core.js';
 import { optionsAnalytics } from '../options-math.js';
+import { info } from '../help.js';
 
 export const INDICES = [['^GSPC', 'S&P 500'], ['^IXIC', 'Nasdaq Composite'], ['^NDX', 'Nasdaq 100'], ['^DJI', 'Dow Jones'], ['^RUT', 'Russell 2000'], ['^VIX', 'VIX']];
 export const ETFS = ['SPY', 'QQQ', 'DIA', 'IWM', 'VOO', 'SOXX', 'SOXQ', 'SMH'];
@@ -25,15 +26,15 @@ export async function renderMarket(el) {
     <div class="section-head"><h2>Market</h2><span class="chip">${esc(sess.label)}</span></div>
     <div class="card"><h2>Indices</h2><div class="tiles" id="mk-idx"><div class="empty">Loading…</div></div></div>
     <div class="grid2">
-      <div class="card"><h2>Market mood</h2><div id="mk-mood"><div class="empty">Calculating…</div></div></div>
+      <div class="card"><h2>Market mood ${info('mood')}</h2><div id="mk-mood"><div class="empty">Calculating…</div></div></div>
       <div class="card"><h2>Rates, dollar & commodities</h2><div class="tiles small-tiles" id="mk-macro"></div><p class="note" id="mk-curve"></p></div>
     </div>
-    <div class="card"><h2>Sector rotation</h2><div id="mk-sectors"><div class="empty">Loading…</div></div></div>
-    <div class="card"><h2>Breadth · 100 large caps</h2><div id="mk-breadth"></div></div>
+    <div class="card"><h2>Sector rotation ${info('rotation')}</h2><div id="mk-sectors"><div class="empty">Loading…</div></div></div>
+    <div class="card"><h2>Breadth · 100 large caps ${info('breadth')}</h2><div id="mk-breadth"></div></div>
     <div class="card"><h2>Key ETFs</h2><div class="tiles" id="mk-etf"></div></div>
     <div class="card"><h2>Your watchlist heatmap</h2><div class="heat" id="mk-heat"></div></div>
     <div class="card"><h2>Movers</h2><div id="mk-movers"><div class="empty">Loading…</div></div></div>
-    <div class="card"><h2>Macro dashboard</h2><div id="mk-macro-fred"><div class="empty">Loading FRED data…</div></div>
+    <div class="card"><h2>Macro dashboard ${info('macro')}</h2><div id="mk-macro-fred"><div class="empty">Loading FRED data…</div></div>
       <p class="note">Latest published values from FRED (St. Louis Fed); monthly data is revised after release. Upcoming release dates (economic calendar) need a free FRED API key — not connected, so no dates are shown rather than guessed. ISM PMI is licensed and unavailable.</p>
     </div>
     <p class="note">Quotes are free and delayed. Breadth uses a 100-stock large-cap sample, not every US stock.</p>`;

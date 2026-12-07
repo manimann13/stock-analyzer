@@ -2,6 +2,10 @@ import {
   $, $$, esc, state, save, tickers, currentList, addToList, tfSeg, scoreChip, fmtPx, fmtPct, clsOf, drawSpark,
   searchBox, nav, uid, toast, pool, getChart, desktop,
 } from '../core.js';
+import { deepAnalyze, HIGHER_TF } from '../deep.js';
+import { proScalper } from '../scalper.js';
+import { evaluate, DEFAULT_WEIGHTS, DEFAULT_THRESHOLDS } from '../signal.js';
+import { sigBadge } from './report.js';
 
 let editing = false;
 
@@ -25,6 +29,23 @@ function extLine(q) {
   return `<div class="small muted ext">${label} ${fmtPx(q.ext.price)} <span class="${clsOf(q.ext.changePct)}">${fmtPct(q.ext.changePct)}</span></div>`;
 }
 
+const sigFor = (sym) => {
+  const s = state.signals[`${sym}|${state.tf}`];
+  return s ? `<span title="MarketPilot verdict on ${state.tf}${s.full ? '' : ' (technical + macro data; open the chart for the full verdict)'} · quality ${s.quality}/100">${sigBadge(s.signal, true)}</span>` : '';
+};
+
+// Technical-only verdict for each watchlist ticker (options/news/fundamentals load when you open the chart).
+function quickVerdict(sym, d) {
+  const key = `${sym}|${state.tf}`, prev = state.signals[key];
+  if (prev?.full && Date.now() - prev.ts < 300e3) return;
+  const deep = deepAnalyze(d, state.tf);
+  if (!deep.ok) return;
+  const htf = HIGHER_TF[state.tf], hs = htf ? state.scan[sym]?.[htf] : null;
+  const sc = proScalper(d, deep, { htfTrend: hs ? (hs.score >= 15 ? 1 : hs.score <= -15 ? -1 : 0) : 0, cfg: { rvol: state.engine.scalperRvol, minRR: state.risk.minRR }, marketOpen: d.marketOpen });
+  const ev = evaluate({ d, deep, scalper: sc, market: state.market, weights: { ...DEFAULT_WEIGHTS, ...(state.engine.weights || {}) }, thresholds: { ...DEFAULT_THRESHOLDS, ...(state.engine.thresholds || {}) }, risk: state.risk });
+  state.signals[key] = { signal: ev.signal, quality: ev.quality, direction: ev.direction, ts: Date.now(), full: false };
+}
+
 function rowHTML(sym, i, n) {
   const q = state.quotes[sym] || {};
   const sc = state.scan[sym]?.[state.tf];
@@ -34,7 +55,7 @@ function rowHTML(sym, i, n) {
       <button class="icon-btn sm" data-down="${esc(sym)}" ${i === n - 1 ? 'disabled' : ''} aria-label="Move down">↓</button>
       <button class="icon-btn sm danger" data-rm="${esc(sym)}" aria-label="Remove">✕</button></div>` : '';
   return `<div class="row ${sel} ${editing ? 'editing' : ''}" data-sym="${esc(sym)}" role="button" tabindex="0">
-      <div style="min-width:0"><div class="sym">${esc(sym)} ${scoreChip(sc)}</div><div class="name">${q.error ? `<span class="err">${esc(q.error)}</span>` : esc(q.name || '')}</div></div>
+      <div style="min-width:0"><div class="sym">${esc(sym)} ${sigFor(sym)}${scoreChip(sc)}</div><div class="name">${q.error ? `<span class="err">${esc(q.error)}</span>` : esc(q.name || '')}</div></div>
       ${editing ? '' : `<canvas class="spark" data-spark="${esc(sym)}"></canvas>`}
       ${editing ? edit : `<div class="px num"><div class="p">${fmtPx(q.price)}</div><div class="small ${clsOf(q.changePct)}">${fmtPct(q.changePct)}</div>${extLine(q)}</div>`}
     </div>`;
@@ -125,6 +146,6 @@ export function renderWatchlist(el) {
 }
 
 export async function loadWatchScores() {
-  await pool(tickers(), 4, async (s) => { await getChart(s, state.tf); });
+  await pool(tickers(), 4, async (s) => { const d = await getChart(s, state.tf); quickVerdict(s, d); });
   renderRows();
 }

@@ -7,6 +7,7 @@ import { renderPortfolio } from './views/portfolio.js';
 import { renderMore, destroyMore } from './views/more.js';
 import { renderMarket } from './views/market.js';
 import { updatePaperTrades } from './views/paper.js';
+import { showHelp } from './help.js';
 
 const TITLES = { watch: 'MarketPilot AI', market: 'Market', scan: 'Scanner', portfolio: 'Portfolio', alerts: 'Alerts', more: 'More' };
 const SUB_TITLES = { report: 'Daily report', compare: 'Compare', backtest: 'Backtest lab', overlap: 'ETF overlap', journal: 'Journal', engine: 'Signal engine', sources: 'Data sources', settings: 'Settings' };
@@ -20,6 +21,7 @@ function render() {
   const tab = state.view === 'chart' ? 'watch' : state.view;
   $$('.tabbar button').forEach((b) => b.classList.toggle('active', b.dataset.view === tab));
   document.body.dataset.view = view;
+  document.body.classList.toggle('simple', !!state.settings.simple);
   $('#back').hidden = !((view === 'chart' && !desktop.matches) || (state.view === 'more' && state.sub));
   let title = view === 'chart' ? state.symbol || '' : state.view === 'more' && state.sub ? SUB_TITLES[state.sub] : TITLES[state.view];
   if (desktop.matches) title = view === 'chart' ? `MarketPilot AI · ${state.symbol || ''}` : `MarketPilot AI · ${title}`;
@@ -115,6 +117,45 @@ nav.render = render;
 nav.renderSide = renderSide;
 nav.refresh = () => tick();
 nav.restartTimer = schedule;
+
+// ---------------------------------------------------------------- help popups (ⓘ) — capture phase so row/card handlers don't also fire
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-help]');
+  if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  showHelp(b.dataset.help);
+}, true);
+
+// ---------------------------------------------------------------- pull to refresh (touch devices)
+{
+  const ind = document.createElement('div');
+  ind.className = 'ptr'; ind.textContent = '↻'; ind.setAttribute('aria-hidden', 'true');
+  document.body.appendChild(ind);
+  let p = null;
+  const reset = () => { ind.style.transform = ''; ind.style.opacity = 0; ind.classList.remove('ready'); };
+  document.addEventListener('touchstart', (e) => {
+    p = window.scrollY <= 0 && e.touches.length === 1 && !e.target.closest('.chart-box, .scan-wrap, .seg, .tiles, input, select, textarea, .help-sheet') ? { y: e.touches[0].clientY, d: 0 } : null;
+  }, { passive: true });
+  document.addEventListener('touchmove', (e) => {
+    if (!p) return;
+    p.d = e.touches[0].clientY - p.y;
+    if (p.d <= 0 || window.scrollY > 0) { reset(); return; }
+    const k = Math.min(1, p.d / 80);
+    ind.style.opacity = k;
+    ind.style.transform = `translate(-50%, ${Math.min(p.d, 90) * 0.6}px) rotate(${k * 300}deg)`;
+    ind.classList.toggle('ready', k >= 1);
+  }, { passive: true });
+  document.addEventListener('touchend', async () => {
+    if (!p) return;
+    const go = p.d >= 80;
+    p = null;
+    if (!go) return reset();
+    ind.classList.add('spinning');
+    await tick(true);
+    ind.classList.remove('spinning'); reset();
+    toast('Refreshed');
+  });
+}
 
 // ---------------------------------------------------------------- boot
 $$('.tabbar button').forEach((b) => (b.onclick = () => go(b.dataset.view)));

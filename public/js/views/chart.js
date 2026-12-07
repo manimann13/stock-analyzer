@@ -15,6 +15,11 @@ import { optionsAnalytics } from '../options-math.js';
 import { classifyHeadline, newsSummary } from '../news-sentiment.js';
 import { Overlay } from '../overlay.js';
 import { renderVerdict, renderScalper, renderOptionsCard, renderResearchCard, sigBadge } from './report.js';
+import { info } from '../help.js';
+
+// Simple mode: only the overlays a beginner needs.
+const SIMPLE_OVERLAYS = { ema: true, vwap: true, sr: true, lines: true, zones: true };
+const overlays = () => (state.settings.simple ? SIMPLE_OVERLAYS : state.overlays);
 
 let C = null;
 let btHorizon = 10;
@@ -145,6 +150,7 @@ export function renderChartView(el) {
       <button class="btn secondary sm" id="act-port">💼 Portfolio</button>
       <button class="btn secondary sm" id="act-compare">⇄ Compare</button>
       <a class="btn secondary sm" href="#verdict">Verdict ↓</a>
+      <button class="btn secondary sm" id="act-mode">${state.settings.simple ? 'Pro mode' : 'Simple mode'}</button> ${info('simple')}
     </div>
     ${tfSeg('chart-tf', state.tf)}
     <details class="ind-panel"><summary>Indicators & overlays</summary>
@@ -157,8 +163,8 @@ export function renderChartView(el) {
       <div class="legend" id="legend"></div>
       <button class="toggle add-line" id="add-line-mode" title="Tap the chart to place a price line">＋ Line</button>
       <div id="c-main"></div>
-      <div style="position:relative"><span class="pane-label" id="pane-label-0"></span><div id="c-paneA" class="pane"></div></div>
-      <div style="position:relative"><span class="pane-label" id="pane-label-1"></span><div id="c-paneB" class="pane"></div></div>
+      <div class="pane-wrap"><span class="pane-label" id="pane-label-0"></span><div id="c-paneA" class="pane"></div></div>
+      <div class="pane-wrap"><span class="pane-label" id="pane-label-1"></span><div id="c-paneB" class="pane"></div></div>
     </div>
     <div class="legend-row small" id="ov-legend"></div>
     <div class="card verdict-card" id="verdict"></div>
@@ -194,6 +200,7 @@ export function renderChartView(el) {
     e.currentTarget.classList.toggle('on', C.addMode);
     if (C.addMode) toast('Tap the chart at the price you want');
   };
+  $('#act-mode').onclick = () => { state.settings.simple = !state.settings.simple; save(); nav.render(); };
   $('#act-list').onclick = () => { if (addToList(sym)) { toast(`Added ${sym} to ${currentList().name}`); $('#act-list').textContent = '✓ In list'; nav.render(); } };
   $('#act-alert').onclick = () => { state.alertDraft = { symbol: sym, tf: state.tf }; nav.go('alerts'); };
   $('#act-port').onclick = () => { state.portDraft = { symbol: sym }; nav.go('portfolio'); };
@@ -204,6 +211,7 @@ export function renderChartView(el) {
   };
 
   build(sym, state.tf);
+  if (!C) return;
   renderVerdict($('#verdict'), { tf: state.tf });
   renderMTF();
   renderLinesCard();
@@ -234,11 +242,13 @@ export async function loadChart(force = false) {
     if (C && C.sym === sym) $('#q-meta').innerHTML = `<span class="err">${esc(e.message)}</span>`;
   }
   // Other timeframes feed the multi-timeframe strip, higher-TF trend and trading-style views.
-  pool(TFS.filter((t) => t !== tf), 2, async (t) => { await getChart(sym, t); if (C?.sym === sym) { renderMTF(); scheduleVerdict(); } });
+  const want = C.allTf ? TFS : [HIGHER_TF[tf], '1d'].filter(Boolean);
+  pool(want.filter((t) => t !== tf), 2, async (t) => { await getChart(sym, t); if (C?.sym === sym) { renderMTF(); scheduleVerdict(); } });
 }
 
 // ---------------------------------------------------------------- async context (options, research, news, market)
 async function loadContext(sym) {
+  if (!C) return; // chart library failed to load — the chart box already shows an error
   const done = (k, v) => { if (C?.sym !== sym) return false; C.ctx[k] = v; scheduleVerdict(); return true; };
   C.ctx.loading = 4;
   const fin = () => { if (C?.sym === sym) { C.ctx.loading--; scheduleVerdict(); } };
@@ -286,7 +296,7 @@ function updateVerdict() {
     d, deep: d.deep, scalper: sc, optionsA: C.ctx.optionsA, research: C.ctx.research, news: C.ctx.news, market: C.ctx.market, liquidity: C.ctx.liquidity,
     weights: { ...DEFAULT_WEIGHTS, ...(state.engine.weights || {}) }, thresholds: { ...DEFAULT_THRESHOLDS, ...(state.engine.thresholds || {}) }, risk: state.risk,
   });
-  state.signals[`${sym}|${tf}`] = { signal: ev.signal, quality: ev.quality, direction: ev.direction, scalper: sc.signal, ts: Date.now() };
+  state.signals[`${sym}|${tf}`] = { signal: ev.signal, quality: ev.quality, direction: ev.direction, scalper: sc.signal, ts: Date.now(), full: C.ctx.loading <= 0 };
   renderVerdict($('#verdict'), { tf, ev, hz: horizons(state.scan[sym], C.ctx.research), loading: C.ctx.loading > 0 });
   renderScalper($('#scalper'), { sym, tf, sc });
   $('#q-badges').innerHTML = `${sigBadge(ev.signal, true)}${C.ctx.earnBadge || ''}`;
@@ -300,7 +310,7 @@ function renderData(d) {
   const a = d.analysis, off = d.gmtoffset || 0, bars = d.bars, col = C.col, n = bars.length;
   const T = (t) => t + off; // exchange-local time on the axis
   const fade = (c) => alpha(c, '66');
-  const O = state.overlays;
+  const O = overlays();
 
   C.candles.setData(bars.map((b) => {
     const up = b.c >= b.o, base = { time: T(b.t), open: b.o, high: b.h, low: b.l, close: b.c };
@@ -399,7 +409,7 @@ function renderPanels(d) {
 
   const sd = dirOf(a.score);
   $('#signals').innerHTML = `
-    <h2>Momentum score · ${TF_LABEL[tf]}</h2>
+    <h2>Momentum score · ${TF_LABEL[tf]} ${info('momentum')}</h2>
     <div class="score">
       <span class="val num ${sd === 'bull' ? 'up' : sd === 'bear' ? 'down' : ''}">${a.score > 0 ? '+' : ''}${a.score}</span>
       <div style="flex:1"><div style="font-weight:650;margin-bottom:8px">${esc(a.label)}</div><div class="meter"><i style="left:${(a.score + 100) / 2}%"></i></div></div>
@@ -412,7 +422,7 @@ function renderPanels(d) {
   const hi52 = d.fiftyTwoWeekHigh, lo52 = d.fiftyTwoWeekLow;
   const v = (arr, dgt = 1) => (arr?.[L] != null ? arr[L].toFixed(dgt) : '—');
   $('#levels').innerHTML = `
-    <h2>Indicators & levels</h2>
+    <h2>Indicators & levels ${info('indicators')}</h2>
     <dl class="kv">
       <dt>Resistance</dt><dd>${lv(a.levels.resistance, 'down')}</dd>
       <dt>Support</dt><dd>${lv(a.levels.support, 'up')}</dd>
@@ -421,8 +431,8 @@ function renderPanels(d) {
       <dt>MFI · ROC</dt><dd class="num">${v(x?.mfi)} · ${v(x?.roc, 2)}%</dd>
       <dt>EMA 20/50/100/200</dt><dd class="num small">${[x?.ema20, x?.ema50, x?.ema100, x?.ema200].map((e) => (e?.[L] != null ? fmtPx(e[L]) : '—')).join(' / ')}</dd>
       <dt>SMA 20/50/100/200</dt><dd class="num small">${[x?.sma20, a.series.sma50, x?.sma100, a.series.sma200].map((e) => (e?.[L] != null ? fmtPx(e[L]) : '—')).join(' / ')}</dd>
-      <dt>ATR (14)</dt><dd class="num">${st.atr != null ? `${fmtPx(st.atr)} (${st.atrPct.toFixed(2)}%)` : '—'}</dd>
-      <dt>Relative volume</dt><dd class="num">${x?.rvol?.[L] != null ? x.rvol[L].toFixed(2) + '×' : st.volRatio != null ? st.volRatio.toFixed(2) + '×' : '—'}</dd>
+      <dt>ATR (14) ${info('atr')}</dt><dd class="num">${st.atr != null ? `${fmtPx(st.atr)} (${st.atrPct.toFixed(2)}%)` : '—'}</dd>
+      <dt>Relative volume ${info('rvol')}</dt><dd class="num">${x?.rvol?.[L] != null ? x.rvol[L].toFixed(2) + '×' : st.volRatio != null ? st.volRatio.toFixed(2) + '×' : '—'}</dd>
       <dt>Historical vol (20)</dt><dd class="num">${d.deep?.hv != null ? (d.deep.hv * 100).toFixed(1) + '%' : '—'}</dd>
       <dt>Change (${RANGE_LABEL[tf]})</dt><dd class="num ${clsOf(st.change)}">${fmtPct(st.change)}</dd>
       ${hi52 && lo52 ? `<dt>52-week range</dt><dd class="num">${fmtPx(lo52)} – ${fmtPx(hi52)}<div class="range"><i style="left:${Math.min(100, Math.max(0, ((st.price - lo52) / (hi52 - lo52)) * 100))}%"></i></div></dd>` : ''}
@@ -441,30 +451,30 @@ function renderSMC(d) {
   if (!el || !deep?.ok) return;
   const when = (i) => (isIntraday(C.tf) ? fmtTime(d.bars[i].t, d.timezone) : fmtDate(d.bars[i].t));
   const s = deep.sess, p = C.ctx.period, ms = deep.ms;
-  el.innerHTML = `<h2>Price action, zones & liquidity · ${TF_LABEL[C.tf]}</h2>
+  el.innerHTML = `<h2>Price action, zones & liquidity · ${TF_LABEL[C.tf]} ${info('structure')}</h2>
     <div class="grid2 tight">
       <div>
         <h3>Market structure</h3>
         <p class="small" style="margin:0 0 6px">Trend: <b class="${ms.state.includes('bull') ? 'up' : ms.state.includes('bear') ? 'down' : ''}">${esc(ms.state)}</b>${ms.zone ? ` · price in <b>${ms.zone}</b> (equilibrium ${fmtPx(ms.range.eq)})` : ''}</p>
         <ul class="sig">${ms.events.slice(-5).reverse().map((e) => `<li><span class="ic ${dirCls(e.dir)}">${dirIcon(e.dir)}</span><span>${e.name} ${e.dir === 'bull' ? 'up' : 'down'} through ${fmtPx(e.level)}</span><span class="w">${when(e.i)}</span></li>`).join('') || '<li class="muted">No breaks of structure yet</li>'}</ul>
         <p class="small muted">Last swings: ${ms.swings.slice(-4).map((x) => `${x.label} ${fmtPx(x.p)}`).join(' · ')}</p>
-        <h3>Key levels</h3>
+        <h3>Key levels ${info('levels')}</h3>
         <dl class="kv">
           ${s.pdh != null ? `<dt>Prev. day high / low</dt><dd class="num">${fmtPx(s.pdh)} / ${fmtPx(s.pdl)}</dd>` : ''}
           ${s.pmh != null ? `<dt>Premarket high / low</dt><dd class="num">${fmtPx(s.pmh)} / ${fmtPx(s.pml)}</dd>` : s.pdh != null ? '<dt>Premarket high / low</dt><dd class="small muted">turn on extended hours in Settings</dd>' : ''}
           ${s.orb15 ? `<dt>Opening range (15m)</dt><dd class="num">${fmtPx(s.orb15.l)} – ${fmtPx(s.orb15.h)}${d.bars[L].c > s.orb15.h ? ' <span class="up small">above</span>' : d.bars[L].c < s.orb15.l ? ' <span class="down small">below</span>' : ''}</dd>` : ''}
           ${p?.prevWeek ? `<dt>Prev. week high / low</dt><dd class="num">${fmtPx(p.prevWeek.h)} / ${fmtPx(p.prevWeek.l)}</dd>` : ''}
           ${p?.prevMonth ? `<dt>Prev. month high / low</dt><dd class="num">${fmtPx(p.prevMonth.h)} / ${fmtPx(p.prevMonth.l)}</dd>` : ''}
-          ${deep.vp ? `<dt>Volume profile</dt><dd class="num small">POC ${fmtPx(deep.vp.poc)} · VAH ${fmtPx(deep.vp.vah)} · VAL ${fmtPx(deep.vp.val)}</dd>` : ''}
+          ${deep.vp ? `<dt>Volume profile ${info('vp')}</dt><dd class="num small">POC ${fmtPx(deep.vp.poc)} · VAH ${fmtPx(deep.vp.vah)} · VAL ${fmtPx(deep.vp.val)}</dd>` : ''}
           ${deep.fibExt.length ? `<dt>Fib extensions</dt><dd class="num small">${deep.fibExt.map((f) => `${f.r}: ${fmtPx(f.price)}`).join(' · ')}</dd>` : ''}
         </dl>
       </div>
       <div>
-        <h3>Supply & demand zones</h3>
+        <h3>Supply & demand zones ${info('zones')}</h3>
         <ul class="sig">${deep.zones.map((z) => `<li><span class="ic ${z.type === 'demand' ? 'up' : 'down'}">■</span><span>${z.type === 'demand' ? 'Demand' : 'Supply'} ${fmtPx(z.bottom)}–${fmtPx(z.top)}<br><span class="small muted">${z.pattern} · ${z.status}${z.tests ? ` ${z.tests}×` : ''}</span></span><span class="w">${z.strength}/100</span></li>`).join('') || '<li class="muted">No active zones</li>'}</ul>
-        <h3>Liquidity sweeps</h3>
+        <h3>Liquidity sweeps ${info('sweeps')}</h3>
         <ul class="sig">${deep.sweeps.slice(-5).reverse().map((e) => `<li><span class="ic ${dirCls(e.dir)}">${dirIcon(e.dir)}</span><span>${e.status === 'confirmed' ? 'Confirmed' : 'Potential'} ${e.dir === 'bull' ? 'bullish (sell-side swept)' : 'bearish (buy-side swept)'}<br><span class="small muted">${esc(e.kind)} ${fmtPx(e.level)} · ${e.volRatio.toFixed(1)}× vol</span></span><span class="w">${when(e.i)}</span></li>`).join('') || '<li class="muted">No recent sweeps</li>'}</ul>
-        <h3>Absorption <span class="chip sm">estimated</span></h3>
+        <h3>Absorption <span class="chip sm">estimated</span> ${info('absorption')}</h3>
         <ul class="sig">${deep.abs.events.slice(-4).reverse().map((e) => `<li><span class="ic ${dirCls(e.dir)}">●</span><span>${e.dir === 'bull' ? 'Bullish' : 'Bearish'} at ${fmtPx(e.price)}<br><span class="small muted">${e.volRatio.toFixed(1)}× volume on a ${e.rangeRatio.toFixed(2)}× ATR bar</span></span><span class="w">${e.strength}</span></li>`).join('') || '<li class="muted">None detected recently</li>'}</ul>
         ${deep.abs.zones.length ? `<p class="small">Repeated absorption near ${deep.abs.zones.map((z) => `<b class="${dirCls(z.dir)}">${fmtPx(z.price)}</b> (${z.count}×)`).join(', ')}</p>` : ''}
         ${deep.obs.length ? `<h3>Order blocks</h3><p class="small">${deep.obs.map((o) => `<span class="${o.type === 'bullish' ? 'up' : 'down'}">${o.status === 'breaker' ? 'Breaker' : o.type} ${fmtPx(o.bottom)}–${fmtPx(o.top)}</span>`).join(' · ')}</p>` : ''}
@@ -496,10 +506,15 @@ function renderMTF() {
   const sAvg = shortT.length ? shortT.reduce((a, b) => a + b, 0) / shortT.length : null, lAvg = longT.length ? longT.reduce((a, b) => a + b, 0) / longT.length : null;
   const conflict = sAvg != null && lAvg != null && Math.sign(sAvg) !== Math.sign(lAvg) && Math.abs(sAvg) >= 15 && Math.abs(lAvg) >= 15;
   const agree = scores.length >= 5 && (scores.every((s) => s >= 15) || scores.every((s) => s <= -15));
-  el.innerHTML = `<h2>All timeframes</h2>
+  const missing = TFS.filter((t) => !row[t]).length;
+  el.innerHTML = `<h2>All timeframes ${info('mtf')}</h2>
     <div class="mtf-row">${TFS.map((t) => `<button class="toggle ${t === C.tf ? 'on' : ''}" data-mtf="${t}">${TF_LABEL[t]} ${scoreChip(row[t])}</button>`).join('')}</div>
+    ${missing && !C.allTf ? `<button class="btn secondary sm" id="mtf-all" style="margin-top:8px">Load all ${missing} other timeframes</button>` : ''}
     <p class="small muted" style="margin:8px 0 12px">Avg ${avg == null ? '…' : (avg > 0 ? '+' : '') + avg}${agree ? ` · <b class="${avg > 0 ? 'up' : 'down'}">all timeframes aligned</b>` : ''}${conflict ? ` · <b class="down">short-term (${sAvg > 0 ? 'up' : 'down'}) conflicts with long-term (${lAvg > 0 ? 'up' : 'down'})</b>` : ''}</p>`;
-  el.onclick = (e) => { const b = e.target.closest('[data-mtf]'); if (b) setTf(b.dataset.mtf); };
+  el.onclick = (e) => {
+    if (e.target.id === 'mtf-all') { C.allTf = true; e.target.disabled = true; e.target.textContent = 'Loading…'; loadChart(); return; }
+    const b = e.target.closest('[data-mtf]'); if (b) setTf(b.dataset.mtf);
+  };
 }
 
 // ---------------------------------------------------------------- lines + notes cards

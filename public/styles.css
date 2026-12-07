@@ -407,3 +407,24 @@ tr.hl td, .bar-row.hl { background: color-mix(in srgb, var(--accent) 9%, transpa
 .rep-list { margin: 0; padding-left: 18px; font-size: 14px; display: grid; gap: 3px; }
 @media print { .topbar, .statusbar, .tabbar, .side, .toolbar, .section-head { display: none !important; } .main { padding: 0 !important; } .card { border: 0; } }
 .nowrap { white-space: nowrap; }
+
+/* ---------- v4: help, simple mode, pull-to-refresh ---------- */
+.info-btn { background: none; border: 0; padding: 0 2px; margin-left: 2px; font-size: 13px; color: var(--accent); cursor: pointer; vertical-align: baseline; text-transform: none; letter-spacing: 0; line-height: 1; }
+.info-btn:hover { opacity: 0.8; }
+.help-sheet { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, 0.45); display: flex; align-items: flex-end; justify-content: center; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); }
+.help-sheet[hidden] { display: none; }
+.help-card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 14px 16px; max-width: 520px; width: 100%; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.35); }
+.help-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.help-head b { font-size: 16px; }
+.help-card p { margin: 8px 0 4px; font-size: 15px; line-height: 1.5; }
+@media (min-width: 900px) { .help-sheet { align-items: center; } }
+
+.pane-wrap { position: relative; }
+body.simple .ind-panel, body.simple .pane-wrap, body.simple #signals, body.simple #smc, body.simple #events, body.simple #bt, body.simple #options, body.simple #research { display: none; }
+body.simple #act-mode { border: 1px solid var(--accent); color: var(--accent); }
+
+.ptr { position: fixed; top: calc(env(safe-area-inset-top) + 56px); left: 50%; z-index: 30; width: 34px; height: 34px; border-radius: 50%; background: var(--surface); border: 1px solid var(--border); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25); display: flex; align-items: center; justify-content: center; font-size: 18px; color: var(--muted); opacity: 0; transform: translate(-50%, 0); pointer-events: none; transition: opacity 0.15s; }
+.ptr.ready { color: var(--accent); }
+.ptr.spinning { opacity: 1 !important; animation: ptrspin 0.8s linear infinite; }
+@keyframes ptrspin { from { transform: translate(-50%, 48px) rotate(0deg); } to { transform: translate(-50%, 48px) rotate(360deg); } }
+@media (max-width: 480px) { .row .sym .chip { display: none; } }
